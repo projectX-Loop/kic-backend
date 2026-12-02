@@ -12,13 +12,13 @@ PE 펀드 보고서 PDF에서 투자 지표와 원문 근거를 추출하고, Py
 
 ## 파일 구조와 담당
 
-아래 표는 구현할 파일·디렉토리의 위치를 포함한다. 현재 FastAPI 진입점, 프로세스 상태를 확인하는 `GET /health`, OpenAPI 문서를 실행할 수 있다.
+아래 표는 구현할 파일·디렉토리의 위치를 포함한다. 현재 FastAPI의 문서 접수·열람 API, 프로세스 상태를 확인하는 `GET /health`, OpenAPI 문서를 실행할 수 있다.
 
 | 경로 | 담당 | 역할 |
 | --- | --- | --- |
 | `app/__init__.py` | 권도윤 | `app`을 명시적인 Python 패키지로 선언 |
 | `app/main.py` | 권도윤 | FastAPI 앱 생성 및 라우터 등록 |
-| `app/routers/` | 권도윤 | 프로세스 상태 확인, PDF 접수 및 처리 상태 조회의 HTTP 요청·응답 |
+| `app/routers/` | 권도윤 | 프로세스 상태 확인, PDF 접수 및 문서 판본 조회의 HTTP 요청·응답 |
 | `app/orchestrator.py`, `app/services/` | 권도윤 | 전체 흐름은 `orchestrator.py`에서 연결하고, 개별 서비스 로직은 `services/`에 배치 |
 | `app/repositories/` | 권도윤 | 서비스가 사용하는 도메인 단위 저장·조회. 트랜잭션을 묶고 쿼리 결과를 도메인 객체로 변환 |
 | `extraction/` | 이승준 | PDF를 읽어 원문 근거가 붙은 관측값과 검색용 청크 반환 |
@@ -54,7 +54,30 @@ uv run --locked uvicorn app.main:app
 curl -fsS http://127.0.0.1:8000/health
 ```
 
-도메인 개발에 필요한 의존성은 `uv sync --locked --extra extraction`, `--extra postgres`, `--extra reporting`으로 선택한다. `extraction`은 PaddleOCR·PaddlePaddle·pypdf, `postgres`는 Psycopg, `reporting`은 LangGraph를 설치한다. 같은 환경에서 모두 사용하려면 `uv sync --locked --all-extras`를 실행한다. 배포용 wheel은 `uv build --wheel`로 빌드한다.
+도메인 개발에 필요한 의존성은 `uv sync --locked --extra extraction`, `--extra postgres`, `--extra reporting`으로 선택한다. `extraction`은 PaddleOCR·PaddlePaddle, `postgres`는 Psycopg, `reporting`은 LangGraph를 설치한다. 문서 접수에 쓰는 pypdf와 multipart 파서는 기본 의존성에 포함한다. 같은 환경에서 모두 사용하려면 `uv sync --locked --all-extras`를 실행한다. 배포용 wheel은 `uv build --wheel`로 빌드한다.
+
+## 문서 스키마 적용
+
+PostgreSQL 16에서 새로 만든 로컬 전용 DB에 문서 판본과 원문 위치를 저장하는 1단계 스키마를 적용한다. 아래 URL의 역할과 DB는 로컬 예시다. 먼저 역할과 DB를 생성하고, 해당 역할로 빈 DB에 한 번 실행한다.
+
+```sh
+uv sync --locked --extra postgres
+export KIC_DATABASE_URL='postgresql://kic:local-example@127.0.0.1:5432/kic_dev'
+psql -X -1 -v ON_ERROR_STOP=1 "$KIC_DATABASE_URL" -f db/001_documents.sql
+uv run --locked --extra postgres uvicorn app.main:app
+```
+
+문서 API는 DB 연결 설정이 필요하다. `/health`는 DB 없이도 프로세스 상태를 반환한다. 로컬 시연에는 합성·공개 PDF를 사용한다.
+
+DB 통합 테스트에는 별도로 만든 빈 전용 DB를 지정한다. 테스트가 `kic` 스키마를 설치하고 종료 시 정리한다. 테스트 DB URL이 없으면 DB 통합 사례를 건너뛴다.
+
+```sh
+export KIC_TEST_DATABASE_URL='postgresql://kic:local-example@127.0.0.1:5432/kic_test'
+uv run --locked --extra postgres pytest tests/test_documents.py
+uv run --locked --extra postgres --extra reporting pytest
+```
+
+실행 SQL은 배포 wheel의 `db/001_documents.sql`에도 포함된다. 2~5단계 적용 순서, 롤백 검증 명령, FastAPI 연결 계약은 [API 명세 및 단계별 도입](docs/api-draft.md)에 정리한다.
 
 ## 테스트와 샘플
 
