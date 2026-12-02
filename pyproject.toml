@@ -6,10 +6,15 @@ build-backend = "setuptools.build_meta"
 name = "kic-backend"
 version = "0.1.0"
 requires-python = ">=3.13,<3.14"
-dependencies = ["fastapi>=0.165,<1", "uvicorn>=0.54,<1"]
+dependencies = [
+    "fastapi>=0.165,<1",
+    "pypdf>=6,<7",
+    "python-multipart>=0.0.32,<1",
+    "uvicorn>=0.54,<1",
+]
 
 [project.optional-dependencies]
-extraction = ["paddleocr>=3,<4", "paddlepaddle>=3.3.1,<4", "pypdf>=6,<7"]
+extraction = ["paddleocr>=3,<4", "paddlepaddle>=3.3.1,<4"]
 postgres = ["psycopg[binary]>=3.3,<4"]
 reporting = ["langgraph>=1,<2"]
 
@@ -25,3 +30,6 @@ testpaths = ["tests"]
 [tool.setuptools.packages.find]
 include = ["app", "app.*", "db", "db.*", "extraction", "extraction.*", "reporting", "reporting.*", "retrieval", "retrieval.*", "validation", "validation.*"]
 namespaces = false
+
+[tool.setuptools.package-data]
+db = ["001_documents.sql"]
