@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .config import MAX_TASKS, MAX_TOOL_CALLS_PER_TASK
-from .tools import TOOL_GUIDE   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
+from .tools import TOOL_GUIDE, needs_review   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
 
 # 보고서 작성에 보내는 근거 칸: 무엇에 대한 근거인지만, 값·상세(숫자 포함)는 뺀다
 _REF_FIELDS = ("id", "tool", "task", "fund_key", "rule_code", "outcome", "reason_code", "kind", "locator")
@@ -125,7 +125,7 @@ def build_composer_context(state: dict) -> dict[str, Any]:
     refs = [{k: e[k] for k in _REF_FIELDS if k in e} for e in state.get("evidence", {}).values()]
     return {"sections": [{k: s[k] for k in ("id", "title", "required")} for s in state["template"]["sections"]],
             "evidence_refs": refs,
-            "n_review": sum(1 for e in state.get("evidence", {}).values() if e.get("status") == "불일치"),
+            "n_review": sum(1 for e in state.get("evidence", {}).values() if needs_review(e)),
             "incomplete_sections": _incomplete_sections(state),
             "previous_violations": (state.get("check") or {}).get("violations", [])}
 

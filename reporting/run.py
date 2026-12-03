@@ -17,6 +17,7 @@ from langgraph.types import Command
 
 from .graph import build_graph
 from .runlog import get_logger
+from .tools import OUTCOME_KO
 
 APPROVE = {"action": "approve", "reason": "", "reviewer": "담당자"}
 REJECT = {"action": "reject", "reason": "공시 TVPI 원문 재확인 필요", "reviewer": "담당자"}
@@ -52,7 +53,9 @@ def _ask(payload: dict) -> dict:
     if payload.get("error"):
         print(f"  (직전 응답 오류: {payload['error']})")
     for it in payload["items"]:
-        print(f"  · {it['fund']} {it['type']}: {it['detail']}  [{it['source']['doc']} p.{it['source']['page']}]")
+        outcome = OUTCOME_KO.get(it["outcome"], it["outcome"] or "판정 없음")
+        page = f" p.{it['page']}" if it["page"] else ""   # 공시값 근거가 없으면 쪽도 없다
+        print(f"  · 검증 {it['validation_id']} {outcome}: {it['reason'] or it['reason_code']}  [파일 {it['file_id']}{page}]")
     ans = input("  approve / reject 사유 > ").strip()
     if ans.startswith("reject"):
         return {"action": "reject", "reason": ans[6:].strip(), "reviewer": "사용자"}

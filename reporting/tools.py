@@ -43,6 +43,15 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
+# 판정 → 한글. 허용오차·반올림 정책 전까지 판정은 held라 대부분 검토 대기가 된다
+OUTCOME_KO = {"held": "보류", "match": "일치", "mismatch": "불일치"}
+
+
+def needs_review(row: dict) -> bool:
+    """검증 결과 행이 담당자 확인 대상인지. 일치만 빼고 보류·불일치·모르는 판정은 모두 대상 (자동 통과 없음)."""
+    return "calculation_status" in row and row.get("outcome") != "match"
+
+
 # 작업 계획·실행기 입력용 요약 (context.py가 씀)
 TOOL_GUIDE = {name: {"args": s["args"], "returns": s["summary"]} for name, s in TOOL_SCHEMAS.items()}
 
