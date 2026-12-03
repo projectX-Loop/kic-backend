@@ -20,7 +20,7 @@ from langgraph.types import interrupt
 from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS_PER_TASK,
                     PLAN_RETRY, REPORT_REWRITE)
 from .fakes import TEMPLATES, TOOLS
-from .tools import TOOL_SCHEMAS
+from .tools import OUTCOME_KO, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
 
@@ -316,7 +316,11 @@ def _fmt(e: dict) -> str:
     if "calculation_status" in e:                # 검증 결과 (API 명세 GET /validations 모양)
         disclosed, computed = (f"{e[k]}배" if e.get(k) is not None else "없음" for k in ("disclosed_value", "computed_value"))
         page = _disclosed_page(e)
-        return (f"공시 {disclosed}, 재계산 {computed} (판정 {e.get('outcome')})"
+        # 보류·불일치는 검토 판본에 올리되 "확인 필요"와 사유를 붙인다 (판정 단어는 LLM이 아니라 코드가 쓴다)
+        ko = OUTCOME_KO.get(e.get("outcome"), e.get("outcome") or "판정 없음")
+        judged = (f" [확인 필요: {e.get('reason') or e.get('reason_code') or ko}]" if needs_review(e)
+                  else f" (판정 {ko})")
+        return (f"공시 {disclosed}, 재계산 {computed}{judged}"
                 + (f" [출처 파일 {e['file_id']} p.{page}]" if page else ""))
     if "raw_text" in e:                          # 원문 근거 (GET /documents/{file_id}/evidence/{id} 모양)
         return f"\"{e['raw_text']}\" [출처 파일 {e['file_id']} p.{e['page']} {e['locator']}]"
@@ -342,8 +346,10 @@ def _fill(text: str, evidence: dict, builtins: dict) -> str:
 
 
 def _review_items(evidence: dict) -> list[dict]:
-    return [{"id": e["id"], "fund": e["fund"], "type": e["type"], "detail": e["detail"], "source": e["source"]}
-            for e in evidence.values() if e.get("status") == "불일치"]
+    """담당자가 확인할 항목: 판정이 보류·불일치인 검증 결과. 승인해도 기록에서 지우지 않는다."""
+    return [{"id": e["id"], "validation_id": e["validation_id"], "file_id": e["file_id"], "outcome": e["outcome"],
+             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "page": _disclosed_page(e)}
+            for e in evidence.values() if needs_review(e)]
 
 
 @logged_node("composer")
@@ -482,7 +488,7 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "report": (state.get("draft") or {}).get("filled"), "fallback": (state.get("draft") or {}).get("fallback"),
         "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용한 참조 ID (DB 보고서 절 ↔ 사용 근거로)
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
-        "review_items": state["review_queue"],   # 승인해도 불일치 기록은 지우지 않는다
+        "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
         "review": state.get("review"), "plan": state["plan"], "counters": state["counters"],
     }
     path = LOG_DIR / f"{state['run_id']}_report.json"
