@@ -14,7 +14,7 @@ EXPECTED_STATUS = {
     "normal": "completed",
     "no_issue": "completed",
     "missing_info": "held",
-    "out_of_scope": "held",
+    "unsupported_template": "held",
     "json_retry": "completed",
     "plan_retry": "completed",
     "plan_fail": "held",

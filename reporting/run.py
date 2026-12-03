@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import uuid
 from datetime import datetime
 
 from langgraph.types import Command
@@ -18,16 +19,17 @@ from .graph import build_graph
 from .runlog import get_logger
 
 APPROVE = {"action": "approve", "reason": "", "reviewer": "담당자"}
-REJECT = {"action": "reject", "reason": "C 펀드 TVPI 원문 재확인 필요", "reviewer": "담당자"}
-BASE = {"text": "2025년 2분기 A·B·C 펀드 분기 운용성과 보고서 작성", "funds": ["A", "B", "C"], "reviews": [APPROVE]}
+REJECT = {"action": "reject", "reason": "공시 TVPI 원문 재확인 필요", "reviewer": "담당자"}
+# 요청은 API 명세 POST /reports 모양: 양식 코드 + 검증 결과 ID (합성 데이터: 10 = 최초 1.30배, 11 = 정정 1.35배, 12 = 일치 예)
+BASE = {"template_code": "tvpi", "validation_id": "10", "reviews": [APPROVE]}
 
 # 시나리오: 흐름도의 갈림길을 하나씩 타 보게 만든 것
 SCENARIOS = {
     "normal":       {**BASE},                                                   # 정상 → 담당자 승인
-    "no_issue":     {**BASE, "text": "2025년 2분기 A·B 펀드 분기 운용성과 보고서 작성", "funds": ["A", "B"]},  # 검토 대기 없어도 담당자 확인
-    "missing_info": {**BASE, "as_of": None, "reviews": []},                   # 기준일 없는 요청 → 코드가 바로 작성 보류
-    "out_of_scope": {"text": "B 펀드에 추가 투자해도 될까?", "funds": ["B"], "reviews": []},  # 범위 밖 → 작성 보류
-    "json_retry":   {**BASE},                                                   # LLM 형식 오류 1회 → 재시도
+    "no_issue":     {**BASE, "validation_id": "12"},                           # 판정 일치 예 → 검토 대기 없어도 담당자 확인
+    "missing_info": {**BASE, "validation_id": None, "reviews": []},            # 검증 결과 ID 없는 요청 → 코드가 바로 작성 보류
+    "unsupported_template": {**BASE, "template_code": "irr", "reviews": []},   # 지원하지 않는 양식 → 작성 보류
+    "json_retry":   {**BASE},                                                   # 작업 계획 LLM 형식 오류 1회 → 재시도
     "plan_retry":   {**BASE},                                                   # 계획 검사 위반 → 1회 재계획 → 통과
     "plan_fail":    {**BASE, "reviews": []},                                    # 다시 짜도 위반 → 작성 보류
     "replan":       {**BASE},                                                   # 진행 판단이 재계획 선택 → 완료 보존·나머지 교체
@@ -40,7 +42,7 @@ SCENARIOS = {
     "llm_fail":     {**BASE, "reviews": []},                                    # 작업 계획 LLM 형식 오류 3회 → 실패 기록
     "tool_error":   {**BASE},                                                   # 툴 에러 → 죽지 않고 계속, 미완 표시
     "budget":       {**BASE, "max_llm_calls": 5},                               # 전체 LLM 예산 소진 → 모은 근거로 작성·미완
-    "wrong_period": {**BASE},                                                   # 계획이 다른 분기 → 계획 검사에서 걸림 → 다시
+    "wrong_period": {**BASE},                                                   # 계획이 다른 기준일 → 계획 검사에서 걸림 → 다시
     "cycle":        {**BASE},                                                   # 작업 순환 의존 → 계획 검사에서 걸림 → 다시
 }
 
@@ -65,8 +67,8 @@ def run(name: str, ask: bool = False) -> str:
     cfg = {"configurable": {"thread_id": run_id, "scenario": name}}
     if "max_llm_calls" in sc:
         cfg["configurable"]["max_llm_calls"] = sc["max_llm_calls"]
-    init = {"run_id": run_id, "request": {"template_id": "quarterly_performance", "request_text": sc["text"],
-                                          "funds": sc["funds"], "as_of": sc.get("as_of", "2025Q2")}}
+    init = {"run_id": run_id, "request": {"request_id": str(uuid.uuid4()), "template_code": sc["template_code"],
+                                          "validation_id": sc["validation_id"]}}
     result = app.invoke(init, cfg)
     answers = iter(sc["reviews"])
     while "__interrupt__" in result:
