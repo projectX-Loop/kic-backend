@@ -17,6 +17,7 @@ from reporting.tools import needs_review  # noqa: E402
 EXPECTED_STATUS = {
     "normal": "completed",
     "no_issue": "completed",
+    "correction": "completed",
     "missing_info": "held",
     "unsupported_template": "held",
     "json_retry": "completed",
@@ -102,3 +103,17 @@ def test_report_check_rejects_section_outside_template() -> None:
     state = {"draft": {"raw": {"performance": "a", "issues": "b", "extra": "c"}},
              "template": TEMPLATES["tvpi"], "evidence": {}}
     assert nodes._report_violations(state) == ["양식에 없는 절 'extra'"]
+
+
+def test_original_and_correction_do_not_mix(tmp_path) -> None:
+    """최초(검증 10, 파일 1)와 정정(검증 11, 파일 2) 보고서는 각자 자기 판본의 값·근거만 쓴다."""
+    for scenario, file_id, value, other in (("normal", "1", "1.30", "1.35"), ("correction", "2", "1.35", "1.30")):
+        for p in tmp_path.glob("*_report.json"):
+            p.unlink()
+        rec = _record(tmp_path, scenario)
+        text = " ".join(rec["report"].values())
+        assert f"{value}배" in text and f"{value}x" in text and other not in text
+        refs = [r for rs in rec["section_refs"].values() for r in rs]
+        assert {r["file_id"] for r in refs} == {file_id}
+        assert [(i["validation_id"], i["file_id"]) for i in rec["review_items"]] == [
+            (rec["request"]["validation_id"], file_id)]
