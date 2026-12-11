@@ -28,6 +28,7 @@ BASE = {"template_code": "tvpi", "validation_id": "10", "reviews": [APPROVE]}
 SCENARIOS = {
     "normal":       {**BASE},                                                   # 정상 → 담당자 승인
     "no_issue":     {**BASE, "validation_id": "12"},                           # 판정 일치 예 → 검토 대기 없어도 담당자 확인
+    "correction":   {**BASE, "validation_id": "11"},                           # 정정 판본의 검증 결과 → 정정 파일 근거만 인용
     "missing_info": {**BASE, "validation_id": None, "reviews": []},            # 검증 결과 ID 없는 요청 → 코드가 바로 작성 보류
     "unsupported_template": {**BASE, "template_code": "irr", "reviews": []},   # 지원하지 않는 양식 → 작성 보류
     "json_retry":   {**BASE},                                                   # 작업 계획 LLM 형식 오류 1회 → 재시도
