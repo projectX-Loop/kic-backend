@@ -10,6 +10,7 @@ import pytest
 pytest.importorskip("langgraph")
 
 from reporting import nodes, runlog  # noqa: E402
+from reporting.fakes import TEMPLATES, VALIDATIONS  # noqa: E402
 from reporting.run import SCENARIOS, run  # noqa: E402
 from reporting.tools import needs_review  # noqa: E402
 
@@ -74,3 +75,30 @@ def test_needs_review_by_outcome() -> None:
     row = {"calculation_status": "computed"}
     assert [needs_review({**row, "outcome": o}) for o in ("held", "mismatch", "match", None)] == [True, True, False, True]
     assert not needs_review({"outcome": "held"})   # 검증 결과 행이 아니면(근거 행 등) 대상 아님
+
+
+def test_section_references_split_by_kind(tmp_path) -> None:
+    rec = _record(tmp_path, "normal")
+    assert rec["section_refs"]["performance"] == [
+        {"file_id": "1", "evidence_id": "105", "quoted_text": "1.30x"},
+        {"file_id": "1", "validation_id": "10"}]
+    assert rec["section_refs"]["issues"] == [{"file_id": "1", "validation_id": "10"}]
+
+
+@pytest.mark.parametrize("scenario", [s for s, st in EXPECTED_STATUS.items() if st not in ("held", "failed")])
+def test_section_references_follow_erd(tmp_path, scenario: str) -> None:
+    """절 인용은 검증 인용·직접 인용 중 하나만, 직접 인용만 원문을 갖고, 모두 같은 판본(파일)이다."""
+    rec = _record(tmp_path, scenario)
+    file_id = VALIDATIONS[rec["request"]["validation_id"]]["file_id"]
+    refs = [r for rs in rec["section_refs"].values() for r in rs]
+    assert refs
+    for r in refs:
+        assert ("validation_id" in r) != ("evidence_id" in r)
+        assert ("quoted_text" in r) == ("evidence_id" in r)
+        assert r["file_id"] == file_id
+
+
+def test_report_check_rejects_section_outside_template() -> None:
+    state = {"draft": {"raw": {"performance": "a", "issues": "b", "extra": "c"}},
+             "template": TEMPLATES["tvpi"], "evidence": {}}
+    assert nodes._report_violations(state) == ["양식에 없는 절 'extra'"]

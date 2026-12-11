@@ -369,14 +369,22 @@ def composer(state: dict, config: RunnableConfig) -> dict:
                     summary=f"초안 {len(raw)}개 절, 검토 대기 {len(queue)}건, 미완 {len(incomplete)}건",
                     data={"sections": sorted(raw), "review_ids": [q["id"] for q in queue],
                           "incomplete": [t["id"] for t in incomplete]})
-    return {"draft": {"raw": raw, "filled": filled, "refs": _section_refs(raw), "fallback": False,
+    return {"draft": {"raw": raw, "filled": filled, "refs": _section_refs(raw, state["evidence"]), "fallback": False,
                       "incomplete": incomplete},
             "review_queue": queue, "counters": _bump(state, llm_calls=n)}
 
 
-def _section_refs(raw: dict) -> dict[str, list[str]]:
-    """절마다 인용한 참조 ID (= DB의 보고서 절 ↔ 사용 근거 연결). 정정 때 바뀐 근거를 쓴 절만 찾는 데 쓴다."""
-    return {sec: sorted({t for t in TAG.findall(text) if t not in BUILTIN_TAGS}) for sec, text in raw.items()}
+def _reference(e: dict) -> dict:
+    """근거 행 → 절 인용 (API 명세 보고서 판본 조회의 references). 검증 인용 또는 원문 근거 직접 인용 중 하나."""
+    if "calculation_status" in e:
+        return {"file_id": e["file_id"], "validation_id": e["validation_id"]}
+    return {"file_id": e["file_id"], "evidence_id": e["evidence_id"], "quoted_text": e["raw_text"]}
+
+
+def _section_refs(raw: dict, evidence: dict) -> dict[str, list[dict]]:
+    """절마다 인용 목록 (= DB의 section_reference). 모르는 이름표는 빼고, 보고서 검사에서 걸린다."""
+    return {sec: [_reference(evidence[t]) for t in sorted(set(TAG.findall(text))) if t in evidence]
+            for sec, text in raw.items()}
 
 
 def _incomplete(state: dict) -> list[dict]:
@@ -397,6 +405,8 @@ def _report_violations(state: dict) -> list[str]:
     raw = state["draft"]["raw"]
     required = [s["id"] for s in state["template"]["sections"] if s["required"]]
     v = [f"필수 절 빠짐 '{s}'" for s in required if not raw.get(s, "").strip()]
+    sections = {s["id"] for s in state["template"]["sections"]}
+    v += [f"양식에 없는 절 '{s}'" for s in raw if s not in sections]   # 절 인용이 없는 절을 가리키지 않게
     known = set(state["evidence"]) | BUILTIN_TAGS
     for sec, text in raw.items():
         if unknown := [t for t in TAG.findall(text) if t not in known]:
@@ -416,7 +426,7 @@ def _fallback_draft(state: dict, incomplete: list[dict]) -> dict:
     for s in state["template"]["sections"]:
         used = [e for e in state["evidence"].values() if s["id"] in sec_of_task.get(e["task"], [])]
         filled[s["id"]] = f"[자동 양식] {s['title']}: " + ("; ".join(_fmt(e) for e in used) or "근거 없음")
-        refs[s["id"]] = sorted(e["id"] for e in used)
+        refs[s["id"]] = [_reference(e) for e in sorted(used, key=lambda e: e["id"])]
     if incomplete:
         filled["incomplete"] = _incomplete_text(incomplete, state.get("stop_reason"))
     return {"raw": {}, "filled": filled, "refs": refs, "fallback": True, "incomplete": incomplete}
@@ -486,7 +496,7 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "run_id": state["run_id"], "status": status, "request": state["request"],
         "notice": state.get("notice"),
         "report": (state.get("draft") or {}).get("filled"), "fallback": (state.get("draft") or {}).get("fallback"),
-        "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용한 참조 ID (DB 보고서 절 ↔ 사용 근거로)
+        "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용 (검증 인용·직접 인용, DB section_reference로)
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
         "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
         "review": state.get("review"), "plan": state["plan"], "counters": state["counters"],
