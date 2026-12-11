@@ -187,6 +187,9 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
         vr = f"vr_{vid}"
         perf = (f"{fund} TVPI는 1.30배입니다." if raw_number
                 else f"{fund}의 TVPI 검증 결과는 {{{vr}}}입니다.")
+        ev = f"ev_{_value_evidence(vid, 'disclosed')}"
+        if not raw_number and ev in state.get("evidence", {}):   # 원문 표기를 옮기면 직접 인용
+            perf += f" 공시 원문 표기: {{{ev}}}"
         issues = "검토 필요 항목은 {n_review}건입니다."
         if vr in state.get("evidence", {}):
             issues += f" TVPI 검증: {{{vr}}}"
