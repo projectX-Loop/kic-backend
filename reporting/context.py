@@ -14,6 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .config import MAX_TASKS, MAX_TOOL_CALLS_PER_TASK
+from .fields import FIELD_NAMES, validation_fields
 from .tools import TOOL_GUIDE, needs_review   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
 
 # 보고서 작성에 보내는 근거 칸: 무엇에 대한 근거인지만, 값·상세(숫자 포함)는 뺀다
@@ -117,12 +118,20 @@ def build_replanner_context(state: dict) -> dict[str, Any]:
             "next_id": max((t["id"] for t in state["plan"]), default=0) + 1}
 
 
+def _field_names(e: dict) -> dict[str, list[str]]:
+    """검증 결과에서 이름표로 쓸 수 있는 값의 이름과 없는 값의 이름 (값 자체는 보내지 않는다)."""
+    if "calculation_status" not in e:
+        return {}
+    have = validation_fields(e)
+    return {"fields": list(have), "missing": [n for n in FIELD_NAMES if n not in have and n not in ("reason", "action")]}
+
+
 def build_composer_context(state: dict) -> dict[str, Any]:
     """보고서 작성: 양식과 참조 ID·종류만 (숫자 값 없음), 미완 절. 다시 쓰기면 보고서 검사 위반 사유도.
 
     미완 절을 주는 이유: [미완] 표시는 코드가 붙이지만, LLM이 모르면 근거 없는 절을 다 된 것처럼 쓴다.
     """
-    refs = [{k: e[k] for k in _REF_FIELDS if k in e} for e in state.get("evidence", {}).values()]
+    refs = [{k: e[k] for k in _REF_FIELDS if k in e} | _field_names(e) for e in state.get("evidence", {}).values()]
     return {"sections": [{k: s[k] for k in ("id", "title", "required")} for s in state["template"]["sections"]],
             "evidence_refs": refs,
             "n_review": sum(1 for e in state.get("evidence", {}).values() if needs_review(e)),

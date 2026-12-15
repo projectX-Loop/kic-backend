@@ -21,11 +21,12 @@ from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS
                     PLAN_RETRY, REPORT_REWRITE)
 from .context import with_deps
 from .fakes import TEMPLATES, TOOLS
-from .tools import OUTCOME_KO, TOOL_SCHEMAS, needs_review
+from .fields import disclosed_page, validation_fields, validation_note
+from .tools import TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
 
-TAG = re.compile(r"\{([A-Za-z0-9_]+)\}") # 이름표 {참조ID} (지표·검증 결과 등의 ID)
+TAG = re.compile(r"\{([A-Za-z0-9_]+)(?:\.([a-z_]+))?\}") # 이름표 {참조ID} 또는 검증 결과의 값 하나 {참조ID.이름} (이름은 fields.py)
 RAW_NUMBER = re.compile(r"\d[\d,.]*") # LLM이 직접 쓴 숫자 (단위가 없거나 "1,000억"이어도. 펀드 이름·기준일 속 숫자는 검사 때 뺀다)
 STATUS_WORDS = re.compile(r"(?<!불)일치|검증 완료|비교 가능") # 상태 판정은 코드·사람 몫 (LLM이 직접 쓰면 안 됨)
 BUILTIN_TAGS = {"n_review"} # 코드가 계산해서 채우는 이름표
@@ -305,24 +306,10 @@ def replanner(state: dict, config: RunnableConfig) -> dict:
 
 
 # =================================================================== 8. 보고서 작성 (LLM 글 + 코드 이름표 채우기)
-def _disclosed_page(e: dict) -> int | None:
-    """검증 결과에서 공시 TVPI 값이 있는 쪽 (출처 표시용)."""
-    for inp in e.get("inputs", []):
-        if inp.get("role") == "disclosed":
-            return next((ev["page"] for ev in inp.get("evidence", []) if ev.get("role") == "VALUE"), None)
-    return None
-
-
 def _fmt(e: dict) -> str:
     if "calculation_status" in e:                # 검증 결과 (API 명세 GET /validations 모양)
-        disclosed, computed = (f"{e[k]}배" if e.get(k) is not None else "없음" for k in ("disclosed_value", "computed_value"))
-        page = _disclosed_page(e)
-        # 보류·불일치는 검토 판본에 올리되 "확인 필요"와 사유를 붙인다 (판정 단어는 LLM이 아니라 코드가 쓴다)
-        ko = OUTCOME_KO.get(e.get("outcome"), e.get("outcome") or "판정 없음")
-        judged = (f" [확인 필요: {e.get('reason') or e.get('reason_code') or ko}]" if needs_review(e)
-                  else f" (판정 {ko})")
-        return (f"공시 {disclosed}, 재계산 {computed}{judged}"
-                + (f" [출처 파일 {e['file_id']} p.{page}]" if page else ""))
+        f = validation_fields(e)
+        return f"공시 {f.get('disclosed', '없음')}, 재계산 {f.get('computed', '없음')} {validation_note(e)}"
     if "raw_text" in e:                          # 원문 근거 (GET /documents/{file_id}/evidence/{id} 모양)
         return f"\"{e['raw_text']}\" [출처 파일 {e['file_id']} p.{e['page']} {e['locator']}]"
     if "value" in e:
@@ -337,19 +324,40 @@ def _fmt(e: dict) -> str:
     return v + (f" [출처 {src['doc']} p.{src['page']}]" if src else "")
 
 
+def _cited(text: str) -> set[str]:
+    """글에 쓰인 이름표의 참조 ID들."""
+    return {ref for ref, _ in TAG.findall(text)}
+
+
+def _tag_value(ref: str, field: str, evidence: dict, builtins: dict) -> str | None:
+    """이름표 하나가 바뀔 글. 모르는 이름표나 값이 없는 칸이면 None."""
+    if not field and ref in builtins:
+        return str(builtins[ref])
+    e = evidence.get(ref)
+    if e is None:
+        return None
+    if field:
+        return validation_fields(e).get(field) if "calculation_status" in e else None
+    return _fmt(e)
+
+
 def _fill(text: str, evidence: dict, builtins: dict) -> str:
+    """이름표를 값으로 바꾸고, 값 이름표로 쓴 검증 결과는 절 끝에 확인 필요·출처 표시를 한 번 붙인다 (LLM이 빠뜨릴 수 없게)."""
     def rep(m: re.Match) -> str:
-        k = m.group(1)
-        if k in builtins:
-            return str(builtins[k])
-        return _fmt(evidence[k]) if k in evidence else m.group(0)   # 모르는 이름표는 그대로 → 검사에서 걸림
-    return TAG.sub(rep, text)
+        v = _tag_value(m.group(1), m.group(2) or "", evidence, builtins)
+        return m.group(0) if v is None else v    # 모르는 이름표는 그대로 → 검사에서 걸림
+    tags = TAG.findall(text)
+    whole = {ref for ref, field in tags if not field}              # {vr_…} 통째 이름표는 표시가 이미 들어 있다
+    quoted = any("raw_text" in evidence.get(ref, {}) for ref, _ in tags)   # 원문 인용에 이미 출처가 붙는다
+    notes = [validation_note(evidence[ref], with_reason=(ref, "reason") not in tags, with_source=not quoted)
+             for ref in sorted({r for r, f in tags if f} - whole) if "calculation_status" in evidence.get(ref, {})]
+    return " ".join([TAG.sub(rep, text), *notes])
 
 
 def _review_items(evidence: dict) -> list[dict]:
     """담당자가 확인할 항목: 판정이 보류·불일치인 검증 결과. 승인해도 기록에서 지우지 않는다."""
     return [{"id": e["id"], "validation_id": e["validation_id"], "file_id": e["file_id"], "outcome": e["outcome"],
-             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "page": _disclosed_page(e)}
+             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "page": disclosed_page(e)}
             for e in evidence.values() if needs_review(e)]
 
 
@@ -384,7 +392,7 @@ def _reference(e: dict) -> dict:
 
 def _section_refs(raw: dict, evidence: dict) -> dict[str, list[dict]]:
     """절마다 인용 목록 (= DB의 section_reference). 모르는 이름표는 빼고, 보고서 검사에서 걸린다."""
-    return {sec: [_reference(evidence[t]) for t in sorted(set(TAG.findall(text))) if t in evidence]
+    return {sec: [_reference(evidence[t]) for t in sorted(_cited(text)) if t in evidence]
             for sec, text in raw.items()}
 
 
@@ -409,11 +417,19 @@ def _incomplete_text(incomplete: list[dict], state: dict) -> str:
 def _missing_citations(state: dict, raw: dict) -> list[str]:
     """꼭 있어야 할 검증 결과 인용이 빠졌는지. 근거를 못 모은 미완 절은 인용할 게 없을 수 있어 뺀다."""
     unfinished = {s for t in state["draft"].get("incomplete", []) for s in t["sections"]}
-    validations = {k for k, e in state["evidence"].items() if "calculation_status" in e}
-    v = [f"{s['id']}: 검증 결과 이름표 없음" for s in state["template"]["sections"]
-         if s.get("must_cite_validation") and s["id"] not in unfinished
-         and not validations & set(TAG.findall(raw.get(s["id"], "")))]
-    cited = {t for text in raw.values() for t in TAG.findall(text)}
+    validations = {k: validation_fields(e) for k, e in state["evidence"].items() if "calculation_status" in e}
+    v = []
+    for s in state["template"]["sections"]:
+        if not s.get("must_show") or s["id"] in unfinished:
+            continue
+        tags = TAG.findall(raw.get(s["id"], ""))
+        if not validations.keys() & {ref for ref, _ in tags}:
+            v.append(f"{s['id']}: 검증 결과 이름표 없음")
+            continue
+        # 있는 값은 꼭 보여야 한다 ({vr_…} 통째 이름표면 공시·재계산이 다 들어 있다)
+        v += [f"{s['id']}: 꼭 있어야 할 값 없음 {{{k}.{name}}}" for k, have in validations.items() for name in s["must_show"]
+              if name in have and (k, name) not in tags and (k, "") not in tags]
+    cited = {ref for text in raw.values() for ref in _cited(text)}
     v += [f"검토 대기 항목이 본문에 없음 {{{k}}}" for k, e in state["evidence"].items() if needs_review(e) and k not in cited]
     return v
 
@@ -425,11 +441,12 @@ def _report_violations(state: dict) -> list[str]:
     sections = {s["id"] for s in state["template"]["sections"]}
     v += [f"양식에 없는 절 '{s}'" for s in raw if s not in sections]   # 절 인용이 없는 절을 가리키지 않게
     v += _missing_citations(state, raw)
-    known = set(state["evidence"]) | BUILTIN_TAGS
+    builtins = dict.fromkeys(BUILTIN_TAGS, 0)
     names = [x for x in (state["scope"]["fund_key"], state["scope"].get("as_of_date")) if x]
     for sec, text in raw.items():
-        if unknown := [t for t in TAG.findall(text) if t not in known]:
-            v.append(f"{sec}: 모르는 이름표 {unknown}")
+        if unknown := [f"{ref}.{f}" if f else ref for ref, f in TAG.findall(text)
+                       if _tag_value(ref, f, state["evidence"], builtins) is None]:
+            v.append(f"{sec}: 모르는 이름표이거나 값이 없음 {unknown}")
         plain = TAG.sub("", text)
         for name in names:
             plain = plain.replace(name, "")

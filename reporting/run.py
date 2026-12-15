@@ -22,7 +22,7 @@ from .tools import OUTCOME_KO
 
 APPROVE = {"action": "approve", "reason": "", "reviewer": "담당자"}
 REJECT = {"action": "reject", "reason": "공시 TVPI 원문 재확인 필요", "reviewer": "담당자"}
-# 요청은 API 명세 POST /reports 모양: 양식 코드 + 검증 결과 ID (합성 데이터: 10 = 최초 1.30배, 11 = 정정 1.35배, 12 = 일치 예)
+# 요청은 API 명세 POST /reports 모양: 양식 코드 + 검증 결과 ID (합성 데이터: 10 = 최초 1.30배, 11 = 정정 1.35배, 12 = 일치 예, 13 = 금액 누락, 14 = 공시 누락, 15 = 불일치 예)
 BASE = {"template_code": "tvpi", "validation_id": "10", "reviews": [APPROVE]}
 
 # 시나리오: 흐름도의 갈림길을 하나씩 타 보게 만든 것
@@ -30,6 +30,9 @@ SCENARIOS = {
     "normal":       {**BASE},                                                   # 정상 → 담당자 승인
     "no_issue":     {**BASE, "validation_id": "12"},                           # 판정 일치 예 → 검토 대기 없어도 담당자 확인
     "correction":   {**BASE, "validation_id": "11"},                           # 정정 판본의 검증 결과 → 정정 파일 근거만 인용
+    "missing_input": {**BASE, "validation_id": "13"},                          # 필수 금액 누락 → 계산 보류, 있는 값만 쓰고 확인 필요
+    "no_disclosed": {**BASE, "validation_id": "14"},                           # 공시 TVPI 누락 → 재계산값만 쓰고 확인 필요
+    "mismatch":     {**BASE, "validation_id": "15"},                           # 판정 불일치 예 → 확인 필요
     "missing_info": {**BASE, "validation_id": None, "reviews": []},            # 검증 결과 ID 없는 요청 → 코드가 바로 작성 보류
     "unsupported_template": {**BASE, "template_code": "irr", "reviews": []},   # 지원하지 않는 양식 → 작성 보류
     "json_retry":   {**BASE},                                                   # 작업 계획 LLM 형식 오류 1회 → 재시도

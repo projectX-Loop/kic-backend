@@ -13,6 +13,7 @@ from typing import Any
 
 from .config import MAX_TASKS
 from .errors import BadJSON
+from .fields import validation_fields
 from .tools import TOOL_SCHEMAS
 
 # ------------------------------------------------------------------ 양식 (첫 범위 1종)
@@ -23,7 +24,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "sections": [
             {"id": "performance", "title": "TVPI 성과", "required": True,
              "needs": ["검증 결과", "공시 TVPI 원문"],   # 이 절을 쓰는 데 필요한 근거 (작업 계획의 완료 기준이 된다)
-             "must_cite_validation": True},      # 검증 결과 이름표가 없으면 보고서 검사에서 걸린다
+             "must_show": ["disclosed", "computed"]},   # 검증 결과에 있으면 꼭 보여야 할 값 (없으면 보고서 검사에서 걸린다)
             {"id": "issues", "title": "검토 필요 항목", "required": True, "needs": ["검증 결과"]},
         ],
     }
@@ -49,10 +50,10 @@ def _multiple(raw: str, value: str, ev: str) -> dict:
 
 
 def _validation(vid: str, file_id: str, outcome: str, reason_code: str | None, reason: str | None,
-                disclosed: str, computed: str, difference: str, inputs: list[dict]) -> dict:
+                disclosed: str | None, computed: str | None, difference: str | None, inputs: list[dict]) -> dict:
     return {"validation_id": vid, "file_id": file_id, "fund_key": _FUND, "expected_as_of_date": _AS_OF,
             "as_of_date": _AS_OF, "basis": _BASIS, "rule_code": "TVPI", "rule_version": "1",
-            "calculation_status": "computed", "outcome": outcome, "reason_code": reason_code, "reason": reason,
+            "calculation_status": "held" if computed is None else "computed", "outcome": outcome, "reason_code": reason_code, "reason": reason,
             "disclosed_value": disclosed, "computed_value": computed, "difference": difference, "inputs": inputs}
 
 
@@ -80,6 +81,24 @@ VALIDATIONS: dict[str, dict[str, Any]] = {
         _money("distributed", "$50.0", "50000000", "302", "Total Distributions", "303"),
         _money("residual", "$70.0", "70000000", "304", "Net Asset Value", "303"),
         _multiple("1.20x", "1.20", "305"),
+    ]),
+    # 필수 금액 누락 (파일 4): 분배·잔존이 없어 계산 보류, 공시값만 있다
+    "13": _validation("13", "4", "held", "MISSING_INPUT", "누적 분배액과 잔존가치 누락", "1.40", None, None, [
+        _money("contributed", "$100.0", "100000000", "401", "Total Capital Contributed", "403"),
+        _multiple("1.40x", "1.40", "405"),
+    ]),
+    # 공시 TVPI 누락 (파일 5): 재계산값만 있고 차이는 없다
+    "14": _validation("14", "5", "held", "DISCLOSED_VALUE_MISSING", "공시 TVPI 누락", None, "1.50", None, [
+        _money("contributed", "$100.0", "100000000", "501", "Total Capital Contributed", "503"),
+        _money("distributed", "$80.0", "80000000", "502", "Total Distributions", "503"),
+        _money("residual", "$70.0", "70000000", "504", "Net Asset Value", "503"),
+    ]),
+    # 판정 정책이 생긴 뒤를 가정한 불일치 예 (파일 6): 공시 1.62배, 재계산 1.58배
+    "15": _validation("15", "6", "mismatch", None, None, "1.62", "1.58", "-0.04", [
+        _money("contributed", "$100.0", "100000000", "601", "Total Capital Contributed", "603"),
+        _money("distributed", "$60.0", "60000000", "602", "Total Distributions", "603"),
+        _money("residual", "$98.0", "98000000", "604", "Net Asset Value", "603"),
+        _multiple("1.62x", "1.62", "605"),
     ]),
 }
 
@@ -110,10 +129,10 @@ TOOLS = {name: globals()[s["fn"]] for name, s in TOOL_SCHEMAS.items()}
 
 
 # ------------------------------------------------------------------ 가짜 LLM
-def _value_evidence(vid: str, role: str) -> str:
-    """검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자)."""
-    inp = next(i for i in VALIDATIONS[vid]["inputs"] if i["role"] == role)
-    return next(e["evidence_id"] for e in inp["evidence"] if e["role"] == "VALUE")
+def _value_evidence(vid: str, role: str) -> str | None:
+    """검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자). 없는 입력값이면 None."""
+    inp = next((i for i in VALIDATIONS[vid]["inputs"] if i["role"] == role), None)
+    return inp and next(e["evidence_id"] for e in inp["evidence"] if e["role"] == "VALUE")
 
 
 def _tasks(fund: str, as_of: str) -> list[dict]:
@@ -150,9 +169,8 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
     if purpose == "tool_choice":  # 실행기 툴 루프: 정해 둔 순서에서 이번 차례 툴 하나, 다 불렀으면 done
         task = state["plan"][state["current_task"]]
         if "performance" in task["sections"]:
-            calls = [("검증 결과 조회", {}),
-                     ("근거 조회", {"evidence_id": _value_evidence(vid, "disclosed")}),
-                     ("근거 조회", {"evidence_id": _value_evidence(vid, "contributed")})]
+            ids = [_value_evidence(vid, role) for role in ("disclosed", "contributed")]
+            calls = [("검증 결과 조회", {}), *(("근거 조회", {"evidence_id": i}) for i in ids if i)]
             if scenario == "tool_error":           # 인자 이름을 틀리게 줘서 툴이 에러를 내게 만든다
                 calls.insert(1, ("근거 조회", {"evidenc_id": "x"}))
         else:
@@ -184,14 +202,21 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
         # LLM은 값 대신 이름표 {참조ID}만 쓴다. 값·출처는 코드가 채운다.
         raw_number = scenario == "rewrite" and state.get("rewrite_count", 0) == 0
         vr = f"vr_{vid}"
-        perf = (f"{fund} TVPI는 1.30배입니다." if raw_number
-                else f"{fund}의 TVPI 검증 결과는 {{{vr}}}입니다.")
+        row = state.get("evidence", {}).get(vr)
+        have = validation_fields(row) if row else {}
+        if raw_number:
+            perf = f"{fund} TVPI는 1.30배입니다."
+        elif have:
+            values = [f"{ko} {{{vr}.{name}}}" for name, ko in (("disclosed", "공시"), ("computed", "재계산")) if name in have]
+            perf = f"{{{vr}.fund}}의 {{{vr}.as_of}} 기준 TVPI는 {', '.join(values)}입니다."
+        else:
+            perf = f"{fund}의 TVPI 검증 결과는 {{{vr}}}입니다."   # 근거를 못 모은 경우 → 모르는 이름표로 검사에 걸린다
         ev = f"ev_{_value_evidence(vid, 'disclosed')}"
         if not raw_number and ev in state.get("evidence", {}):   # 원문 표기를 옮기면 직접 인용
             perf += f" 공시 원문 표기: {{{ev}}}"
         issues = "검토 필요 항목은 {n_review}건입니다."
-        if vr in state.get("evidence", {}):
-            issues += f" TVPI 검증: {{{vr}}}"
+        if "reason" in have:
+            issues += f" 사유: {{{vr}.reason}}. {{{vr}.action}}"
         return {"sections": {"performance": perf, "issues": issues}}
 
     raise ValueError(f"unknown purpose: {purpose}")

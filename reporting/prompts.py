@@ -23,11 +23,12 @@ PROMPTS = {
 - results_so_far와 dependency_evidence에 done_criteria의 근거가 다 있으면 바로 done.
 - 없는 근거만 조회한다. done_criteria에 없는 근거는 조회하지 않고, 이미 있는 근거는 다시 조회하지 않는다.
 - "공시 TVPI 원문" = 검증 결과 inputs에서 role이 disclosed인 입력의 VALUE 근거. 그 evidence_id로 근거 조회를 부른다.
+  검증 결과에 disclosed 입력이 없으면 원문에도 없는 것이므로 조회하지 않고 done.
 - tool_log에 에러가 있으면 인자를 고쳐 다시 부른다.
 출력 {action: call, tool, args, reason} 또는 {action: done, reason}. reason은 짧은 한 문장""",
     "progress":    "지금 작업(task)의 근거를 보고 다음 진행을 고른다. "
                    "continue = 지금 작업은 됐고 남은 작업(pending)으로 넘어감, finish = pending이 비어 보고서 작성으로 넘어감, "
-                   "replan = 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함). "
+                   "replan = 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함. 검증 결과에 값이 원래 없는 것은 근거 부족이 아님). "
                    "출력 {decision, reason}",
     "replan":      """재계획 사유(reason)를 보고 남은 근거 조회 작업만 새로 짠다. 교체될 작업(replacing)과 이전 남은 작업(old_remaining)은 버려진다.
 - uncovered_sections의 절을 빠짐없이 넣는다. 절 하나에 작업 하나, 작업은 max_tasks개 이하.
@@ -36,17 +37,27 @@ PROMPTS = {
 - 끝난 작업(completed)의 근거가 필요하면 다시 조회하지 말고 depends_on에 그 작업 id를 넣는다.
 - depends_on에는 completed의 id나 새 작업 중 앞 작업의 id만 쓴다.
 출력 {tasks}""",
-    "compose":     """절(sections)마다 담당자가 읽을 보고서 문장을 1~3개 쓴다. 격식체(~입니다)로 쓴다.
-숫자는 직접 쓰지 않고 evidence_refs의 id를 이름표로 쓴다. 이름표는 코드가 아래처럼 바꾼다.
-  {vr_…} → 공시 ○배, 재계산 ○배 [확인 필요: 사유] [출처 …]   (검증 결과)
-  {ev_…} → "원문 표기" [출처 …]                              (원문 근거)
-  {n_review} → 담당자 확인이 필요한 항목 수
-이름표가 바뀐 뒤에도 자연스럽게 읽혀야 한다. 예: "TVPI 검증 결과는 {vr_…}입니다."
-- performance: 검증 결과 이름표를 반드시 넣고, 공시 TVPI의 원문 근거가 있으면 함께 인용한다.
-- issues: "{n_review}건"으로 항목 수를 쓰고, 확인이 필요한 검증 결과가 있으면 이름표로 보여 준다.
-- 공시값과 재계산값이 맞는지 같은 판정은 쓰지 않는다 (코드와 담당자 몫).
-- incomplete_sections에 있는 절은 근거가 부족하다고 밝힌다.
-- previous_violations가 있으면 그 문제를 고쳐 다시 쓴다.
+    "compose":     """절(sections)마다 담당자가 읽을 보고서 문장을 쓴다. 격식체(~입니다)로, 같은 내용을 되풀이하지 않는다.
+숫자·날짜·금액은 직접 쓰지 않고 이름표로 쓴다. 이름표는 코드가 값으로 바꾼다.
+- 검증 결과의 값: {<id>.<이름>}. 예: {vr_1.disclosed}. evidence_refs의 fields에 있는 이름만 쓸 수 있다.
+    fund 펀드 이름 / as_of 기준일 / basis 산출 기준(예: 수수료 차감 후) / disclosed 공시 TVPI / computed 재계산 TVPI / difference 재계산값에서 공시값을 뺀 차이
+    contributed 누적 납입액 / distributed 누적 분배액 / residual 잔존가치 / reason 확인이 필요한 사유(명사구)
+    action 담당자에게 요청할 일. 마침표까지 있는 완성된 문장이므로 앞뒤에 말을 붙이지 않고 {vr_1.action}만 따로 둔다
+- 원문 근거: {<id>} → "원문 표기" [출처 …]
+- {n_review}: 담당자 확인이 필요한 항목 수
+[확인 필요]와 검증 결과의 [출처]는 코드가 절 끝에 붙이므로 쓰지 않는다.
+
+performance (2~3문장):
+- 펀드·기준일·산출 기준과 함께 공시 TVPI와 재계산 TVPI를 쓴다.
+- 재계산에 쓴 누적 납입액·누적 분배액·잔존가치를 쓴다.
+- 공시 TVPI의 원문 근거가 있으면 인용한다.
+issues (1~3문장):
+- {n_review}건으로 항목 수를 쓴다. 확인할 항목이 있으면 "사유는 …입니다."로 사유(reason)를 쓰고 이어서 action을 둔다. 금액은 다시 쓰지 않는다.
+
+missing에 있는 값은 이름표로 쓰지 말고 어떤 값이 확인되지 않았는지 말로 밝힌다. computed가 없으면 재계산을 하지 못했다고 쓴다.
+공시값과 재계산값이 맞는지 같은 판정이나 투자 의견은 쓰지 않는다 (코드와 담당자 몫).
+incomplete_sections에 있는 절은 근거가 부족하다고 밝힌다.
+previous_violations가 있으면 그 문제를 고쳐 다시 쓴다.
 출력 {sections}""",
 }
 

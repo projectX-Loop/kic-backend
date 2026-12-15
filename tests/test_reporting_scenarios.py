@@ -11,6 +11,8 @@ pytest.importorskip("langgraph")
 
 from reporting import nodes, runlog  # noqa: E402
 from reporting.fakes import TEMPLATES, TOOLS, VALIDATIONS  # noqa: E402
+from reporting.context import build_composer_context  # noqa: E402
+from reporting.fields import validation_fields  # noqa: E402
 from reporting.run import SCENARIOS, run  # noqa: E402
 from reporting.tools import needs_review  # noqa: E402
 
@@ -18,6 +20,9 @@ EXPECTED_STATUS = {
     "normal": "completed",
     "no_issue": "completed",
     "correction": "completed",
+    "missing_input": "completed",
+    "no_disclosed": "completed",
+    "mismatch": "completed",
     "missing_info": "held",
     "unsupported_template": "held",
     "json_retry": "completed",
@@ -118,6 +123,47 @@ def test_report_check_requires_validation_citation() -> None:
     assert _checked({"performance": "{vr_12}", "issues": "{n_review}건입니다."}, validation_id="12") == []
     # 근거를 못 모은 미완 절은 근거 부족이라고만 써도 된다
     assert _checked({"performance": "근거가 부족합니다.", "issues": "{vr_10}"}, [{"sections": ["performance"]}]) == []
+
+
+def _row(validation_id: str, **change) -> dict:
+    [row] = TOOLS["검증 결과 조회"](validation_id=validation_id)
+    return {**row, **change}
+
+
+def test_validation_fields_show_values_with_units_and_skip_missing() -> None:
+    f = validation_fields(_row("10"))
+    assert (f["disclosed"], f["computed"], f["contributed"], f["basis"]) == ("1.30배", "1.30배", "$100.0(USD 백만)", "수수료 차감 후")
+    missing = validation_fields(_row("13"))
+    assert not {"computed", "difference", "distributed", "residual"} & missing.keys()
+    assert missing["reason"] == "누적 분배액과 잔존가치 누락"
+    assert not {"reason", "action"} & validation_fields(_row("12")).keys()     # 일치면 확인할 것이 없다
+    assert validation_fields(_row("15"))["reason"] == "공시값과 재계산값 불일치"
+
+
+def test_note_is_added_by_code_once_per_section() -> None:
+    evidence = {"vr_10": _row("10")}
+    text = nodes._fill("공시 {vr_10.disclosed}, 재계산 {vr_10.computed}입니다.", evidence, {})
+    assert text == "공시 1.30배, 재계산 1.30배입니다. [확인 필요: 허용오차·반올림 정책 미정으로 판정 보류] [출처 파일 1 p.1]"
+    assert nodes._fill("사유는 {vr_10.reason}입니다.", evidence, {}).endswith("입니다. [확인 필요] [출처 파일 1 p.1]")
+    [quote] = TOOLS["근거 조회"](file_id="1", evidence_id="105")     # 원문 인용에 출처가 있으면 표시에서는 뺀다
+    both = nodes._fill("공시 {vr_10.disclosed}, 원문 {ev_105}", {**evidence, "ev_105": quote}, {})
+    assert both.count("[출처") == 1 and "확인 필요" in both
+    assert nodes._fill("결과는 {vr_10}", evidence, {}).count("확인 필요") == 1
+
+
+def test_report_check_requires_available_values() -> None:
+    assert _checked({"performance": "{vr_10.disclosed}", "issues": "b"}) == ["performance: 꼭 있어야 할 값 없음 {vr_10.computed}"]
+    assert _checked({"performance": "{vr_13.disclosed}", "issues": "b"}, validation_id="13") == []   # 없는 값은 요구하지 않는다
+    assert _checked({"performance": "{vr_13.disclosed} {vr_13.computed}", "issues": "b"}, validation_id="13") == [
+        "performance: 모르는 이름표이거나 값이 없음 ['vr_13.computed']"]
+
+
+def test_composer_gets_value_names_but_no_values() -> None:
+    state = {"template": TEMPLATES["tvpi"], "plan": [], "evidence": {"vr_13": {**_row("13"), "task": 1}}}
+    ctx = build_composer_context(state)
+    [ref] = ctx["evidence_refs"]
+    assert "disclosed" in ref["fields"] and ref["missing"] == ["computed", "difference", "distributed", "residual"]
+    assert "1.40" not in json.dumps(ctx, ensure_ascii=False) and "$100.0" not in json.dumps(ctx, ensure_ascii=False)
 
 
 @pytest.mark.parametrize("number", ["1.30배", "1.30", "1,000억", "14.2%", "3건"])
