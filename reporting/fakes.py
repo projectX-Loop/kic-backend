@@ -22,8 +22,9 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "name": "TVPI 운용성과 보고",
         "sections": [
             {"id": "performance", "title": "TVPI 성과", "required": True,
+             "needs": ["검증 결과", "공시 TVPI 원문"],   # 이 절을 쓰는 데 필요한 근거 (작업 계획의 완료 기준이 된다)
              "must_cite_validation": True},      # 검증 결과 이름표가 없으면 보고서 검사에서 걸린다
-            {"id": "issues", "title": "검토 필요 항목", "required": True},
+            {"id": "issues", "title": "검토 필요 항목", "required": True, "needs": ["검증 결과"]},
         ],
     }
 }

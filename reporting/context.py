@@ -31,7 +31,7 @@ def _current(state: dict) -> dict | None:
     return state["plan"][idx] if idx is not None else None
 
 
-def _with_deps(plan: list[dict], task_id: int) -> set[int]:
+def with_deps(plan: list[dict], task_id: int) -> set[int]:
     """작업 하나 + 그 작업이 의존하는 작업들(거슬러 올라가며 전부)."""
     by_id = {t["id"]: t for t in plan}
     seen, stack = set(), [task_id]
@@ -63,7 +63,7 @@ def build_planner_context(state: dict) -> dict[str, Any]:
     """
     return {"spec": state.get("spec"),
             "scope": state["scope"],
-            "sections": [{k: s[k] for k in ("id", "title", "required")} for s in state["template"]["sections"]],
+            "sections": [{k: s[k] for k in ("id", "title", "required", "needs")} for s in state["template"]["sections"]],
             "tools": TOOL_GUIDE,
             "max_tasks": MAX_TASKS,
             "previous_violations": (state.get("plan_check") or {}).get("violations", [])}
@@ -78,7 +78,7 @@ def build_executor_context(state: dict) -> dict[str, Any]:
     관계없는 작업과 그 근거는 안 보낸다.
     """
     task = _current(state)
-    deps = _with_deps(state["plan"], task["id"]) - {task["id"]}
+    deps = with_deps(state["plan"], task["id"]) - {task["id"]}
     tool_log = state.get("tool_log", [])
     return {"task": _task_brief(task),
             "tools": TOOL_GUIDE,
@@ -92,7 +92,7 @@ def build_progress_context(state: dict) -> dict[str, Any]:
     """진행 판단: 지금 작업(근거를 일부만 모았으면 limited 사유 포함), 그 작업과 의존 작업의 근거만, 남은 작업 목록."""
     task = _current(state)
     return {"task": _task_brief(task),
-            "evidence": _evidence_for(state, _with_deps(state["plan"], task["id"])),
+            "evidence": _evidence_for(state, with_deps(state["plan"], task["id"])),
             "pending": [_task_brief(t) for t in state["plan"] if t["status"] == "pending"]}
 
 
@@ -107,10 +107,10 @@ def build_replanner_context(state: dict) -> dict[str, Any]:
     cur = _current(state)
     return {"completed": [_task_brief(t) for t in done],
             "replacing": _task_brief(cur) if cur else None,
-            "evidence_seen": _evidence_for(state, _with_deps(state["plan"], cur["id"])) if cur else [],
+            "evidence_seen": _evidence_for(state, with_deps(state["plan"], cur["id"])) if cur else [],
             "old_remaining": [_task_brief(t) for t in state["plan"] if t["status"] == "pending"],
             "reason": (state.get("progress") or {}).get("reason", ""),
-            "uncovered_sections": [s["id"] for s in state["template"]["sections"] if s["id"] not in covered],
+            "uncovered_sections": [{k: s[k] for k in ("id", "title", "needs")} for s in state["template"]["sections"] if s["id"] not in covered],
             "scope": state["scope"],
             "max_tasks": MAX_TASKS,
             # 새 작업의 첫 ID. 없으면 LLM이 1부터 매겨 끝난 작업 ID와 겹치고, 의존 번호가 엉뚱하게 바뀔 수 있다

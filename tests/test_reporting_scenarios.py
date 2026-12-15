@@ -134,6 +134,15 @@ def test_report_check_allows_numbers_in_fund_name_and_date() -> None:
     assert nodes._report_violations(state) == []
 
 
+def test_fallback_uses_evidence_from_dependency() -> None:
+    """검토 항목 작업이 앞 작업의 검증 결과를 다시 조회하지 않아도 자동 양식에 근거가 나온다."""
+    [row] = TOOLS["검증 결과 조회"](validation_id="10")
+    plan = [{"id": 1, "sections": ["performance"], "depends_on": []}, {"id": 2, "sections": ["issues"], "depends_on": [1]}]
+    draft = nodes._fallback_draft({"template": TEMPLATES["tvpi"], "plan": plan, "evidence": {"vr_10": {**row, "task": 1}}}, [])
+    assert "확인 필요" in draft["filled"]["issues"]
+    assert draft["refs"]["issues"] == [{"file_id": "1", "validation_id": "10"}]
+
+
 def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:
     """미완 안내는 보고서 검사를 거치지 않으므로 LLM이 쓴 목표·이유가 보고서에 실리면 안 된다."""
     real = nodes.call_json

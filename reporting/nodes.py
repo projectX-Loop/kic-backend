@@ -19,6 +19,7 @@ from langgraph.types import interrupt
 
 from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS_PER_TASK,
                     PLAN_RETRY, REPORT_REWRITE)
+from .context import with_deps
 from .fakes import TEMPLATES, TOOLS
 from .tools import OUTCOME_KO, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
@@ -441,10 +442,11 @@ def _report_violations(state: dict) -> list[str]:
 
 def _fallback_draft(state: dict, incomplete: list[dict]) -> dict:
     """재작성도 실패하면 코드가 정해진 양식으로 근거만 나열한다."""
-    sec_of_task = {t["id"]: t["sections"] for t in state["plan"]}
     filled, refs = {}, {}
     for s in state["template"]["sections"]:
-        used = [e for e in state["evidence"].values() if s["id"] in sec_of_task.get(e["task"], [])]
+        # 앞 작업이 모은 근거를 다시 조회하지 않고 쓰는 절도 있어, 의존 작업의 근거까지 넣는다
+        tasks = {i for t in state["plan"] if s["id"] in t["sections"] for i in with_deps(state["plan"], t["id"])}
+        used = [e for e in state["evidence"].values() if e["task"] in tasks]
         filled[s["id"]] = f"[자동 양식] {s['title']}: " + ("; ".join(_fmt(e) for e in used) or "근거 없음")
         refs[s["id"]] = [_reference(e) for e in sorted(used, key=lambda e: e["id"])]
     if incomplete:
