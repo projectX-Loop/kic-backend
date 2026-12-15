@@ -23,6 +23,7 @@ EXPECTED_STATUS = {
     "missing_input": "completed",
     "no_disclosed": "completed",
     "mismatch": "completed",
+    "period_mismatch": "completed",
     "missing_info": "held",
     "unsupported_template": "held",
     "json_retry": "completed",
@@ -164,6 +165,13 @@ def test_composer_gets_value_names_but_no_values() -> None:
     [ref] = ctx["evidence_refs"]
     assert "disclosed" in ref["fields"] and ref["missing"] == ["computed", "difference", "distributed", "residual"]
     assert "1.40" not in json.dumps(ctx, ensure_ascii=False) and "$100.0" not in json.dumps(ctx, ensure_ascii=False)
+
+
+def test_ask_shows_report_text_before_decision(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("builtins.input", lambda _: "approve")
+    assert run("normal", ask=True) == "completed"
+    shown = capsys.readouterr().out.split("── 담당자 확인 ──")[1]
+    assert "[TVPI 성과]" in shown and "공시 1.30배" in shown and "[검토 필요 항목]" in shown
 
 
 @pytest.mark.parametrize("number", ["1.30배", "1.30", "1,000억", "14.2%", "3건"])

@@ -100,6 +100,13 @@ VALIDATIONS: dict[str, dict[str, Any]] = {
         _money("residual", "$98.0", "98000000", "604", "Net Asset Value", "603"),
         _multiple("1.62x", "1.62", "605"),
     ]),
+    # 기준일 불일치 (파일 7): 요청은 2026-03-31, 문서는 2025-12-31 → 금액은 다 있지만 계산 보류
+    "16": _validation("16", "7", "held", "SCOPE_MISMATCH", "요청 기준일과 문서 기준일 불일치", "1.25", None, None, [
+        _money("contributed", "$100.0", "100000000", "701", "Total Capital Contributed", "703"),
+        _money("distributed", "$55.0", "55000000", "702", "Total Distributions", "703"),
+        _money("residual", "$70.0", "70000000", "704", "Net Asset Value", "703"),
+        _multiple("1.25x", "1.25", "705"),
+    ]) | {"as_of_date": "2025-12-31"},
 }
 
 # 원문 근거 ((파일 ID, 근거 ID) → GET /documents/{file_id}/evidence/{id} 응답의 나머지 칸)

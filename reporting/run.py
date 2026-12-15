@@ -16,13 +16,14 @@ from datetime import datetime
 
 from langgraph.types import Command
 
+from .fakes import TEMPLATES
 from .graph import build_graph
 from .runlog import get_logger
 from .tools import OUTCOME_KO
 
 APPROVE = {"action": "approve", "reason": "", "reviewer": "담당자"}
 REJECT = {"action": "reject", "reason": "공시 TVPI 원문 재확인 필요", "reviewer": "담당자"}
-# 요청은 API 명세 POST /reports 모양: 양식 코드 + 검증 결과 ID (합성 데이터: 10 = 최초 1.30배, 11 = 정정 1.35배, 12 = 일치 예, 13 = 금액 누락, 14 = 공시 누락, 15 = 불일치 예)
+# 요청은 API 명세 POST /reports 모양: 양식 코드 + 검증 결과 ID (합성 데이터: 10 = 최초 1.30배, 11 = 정정 1.35배, 12 = 일치 예, 13 = 금액 누락, 14 = 공시 누락, 15 = 불일치 예, 16 = 기준일 다름)
 BASE = {"template_code": "tvpi", "validation_id": "10", "reviews": [APPROVE]}
 
 # 시나리오: 흐름도의 갈림길을 하나씩 타 보게 만든 것
@@ -33,6 +34,7 @@ SCENARIOS = {
     "missing_input": {**BASE, "validation_id": "13"},                          # 필수 금액 누락 → 계산 보류, 있는 값만 쓰고 확인 필요
     "no_disclosed": {**BASE, "validation_id": "14"},                           # 공시 TVPI 누락 → 재계산값만 쓰고 확인 필요
     "mismatch":     {**BASE, "validation_id": "15"},                           # 판정 불일치 예 → 확인 필요
+    "period_mismatch": {**BASE, "validation_id": "16"},                        # 요청·문서 기준일 다름 → 계산 보류, 문서 기준일로 쓰고 확인 필요
     "missing_info": {**BASE, "validation_id": None, "reviews": []},            # 검증 결과 ID 없는 요청 → 코드가 바로 작성 보류
     "unsupported_template": {**BASE, "template_code": "irr", "reviews": []},   # 지원하지 않는 양식 → 작성 보류
     "json_retry":   {**BASE},                                                   # 작업 계획 LLM 형식 오류 1회 → 재시도
@@ -57,10 +59,14 @@ def _ask(payload: dict) -> dict:
     print("\n── 담당자 확인 ──")
     if payload.get("error"):
         print(f"  (직전 응답 오류: {payload['error']})")
+    titles = {s["id"]: s["title"] for t in TEMPLATES.values() for s in t["sections"]}
+    for section, text in payload["draft"].items():
+        print(f"  [{titles.get(section, '안내')}]\n  {text}\n")
     for it in payload["items"]:
         outcome = OUTCOME_KO.get(it["outcome"], it["outcome"] or "판정 없음")
         page = f" p.{it['page']}" if it["page"] else ""   # 공시값 근거가 없으면 쪽도 없다
-        print(f"  · 검증 {it['validation_id']} {outcome}: {it['reason'] or it['reason_code']}  [파일 {it['file_id']}{page}]")
+        why = it["reason"] or it["reason_code"]
+        print(f"  · 검증 {it['validation_id']} {outcome}{f': {why}' if why else ''}  [파일 {it['file_id']}{page}]")
     ans = input("  approve / reject 사유 > ").strip()
     if ans.startswith("reject"):
         return {"action": "reject", "reason": ans[6:].strip(), "reviewer": "사용자"}
