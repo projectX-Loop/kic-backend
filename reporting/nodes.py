@@ -238,7 +238,9 @@ def executor(state: dict, config: RunnableConfig) -> dict:
             continue
         ms = int((time.perf_counter() - t0) * 1000)
         for r in rows:
-            evidence[r["id"]] = {**r, "tool": name, "task": task["id"]}
+            # 같은 근거를 여러 작업이 조회할 수 있다. 덮어쓰지 않고 조회한 작업을 모두 남긴다
+            owners = evidence.get(r["id"], {}).get("tasks", [])
+            evidence[r["id"]] = {**r, "tool": name, "tasks": sorted({*owners, task["id"]})}
         tool_log.append({"tool": name, "args": args, "result_ids": [r["id"] for r in rows]})
         log.log("executor", "tool_call", summary=f"{name}({args}) → {len(rows)}건",
                 data={"tool": name, "args": call_args, "returned": len(rows), "result_ids": [r["id"] for r in rows]}, duration_ms=ms)
@@ -463,7 +465,7 @@ def _fallback_draft(state: dict, incomplete: list[dict]) -> dict:
     for s in state["template"]["sections"]:
         # 앞 작업이 모은 근거를 다시 조회하지 않고 쓰는 절도 있어, 의존 작업의 근거까지 넣는다
         tasks = {i for t in state["plan"] if s["id"] in t["sections"] for i in with_deps(state["plan"], t["id"])}
-        used = [e for e in state["evidence"].values() if e["task"] in tasks]
+        used = [e for e in state["evidence"].values() if tasks & set(e["tasks"])]
         filled[s["id"]] = f"[자동 양식] {s['title']}: " + ("; ".join(_fmt(e) for e in used) or "근거 없음")
         refs[s["id"]] = [_reference(e) for e in sorted(used, key=lambda e: e["id"])]
     if incomplete:

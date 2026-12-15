@@ -160,7 +160,7 @@ def test_report_check_requires_available_values() -> None:
 
 
 def test_composer_gets_value_names_but_no_values() -> None:
-    state = {"template": TEMPLATES["tvpi"], "plan": [], "evidence": {"vr_13": {**_row("13"), "task": 1}}}
+    state = {"template": TEMPLATES["tvpi"], "plan": [], "evidence": {"vr_13": {**_row("13"), "tasks": [1]}}}
     ctx = build_composer_context(state)
     [ref] = ctx["evidence_refs"]
     assert "disclosed" in ref["fields"] and ref["missing"] == ["computed", "difference", "distributed", "residual"]
@@ -192,9 +192,26 @@ def test_fallback_uses_evidence_from_dependency() -> None:
     """검토 항목 작업이 앞 작업의 검증 결과를 다시 조회하지 않아도 자동 양식에 근거가 나온다."""
     [row] = TOOLS["검증 결과 조회"](validation_id="10")
     plan = [{"id": 1, "sections": ["performance"], "depends_on": []}, {"id": 2, "sections": ["issues"], "depends_on": [1]}]
-    draft = nodes._fallback_draft({"template": TEMPLATES["tvpi"], "plan": plan, "evidence": {"vr_10": {**row, "task": 1}}}, [])
+    draft = nodes._fallback_draft({"template": TEMPLATES["tvpi"], "plan": plan, "evidence": {"vr_10": {**row, "tasks": [1]}}}, [])
     assert "확인 필요" in draft["filled"]["issues"]
     assert draft["refs"]["issues"] == [{"file_id": "1", "validation_id": "10"}]
+
+
+def test_fallback_keeps_evidence_shared_by_tasks(monkeypatch, tmp_path) -> None:
+    """의존 관계가 없는 두 작업이 같은 검증 결과를 조회해도 자동 양식의 두 절에 모두 나온다."""
+    real = nodes.call_json
+
+    def compose_fails(node, purpose, state, config, **kw):
+        if purpose == "compose":
+            raise nodes.LLMFailed("작성 실패", 1)
+        return real(node, purpose, state, config, **kw)
+
+    monkeypatch.setattr(nodes, "call_json", compose_fails)
+    rec = _record(tmp_path, "normal")
+    assert rec["fallback"]
+    for section in ("performance", "issues"):
+        assert "재계산 1.30배 [확인 필요" in rec["report"][section]
+        assert {"file_id": "1", "validation_id": "10"} in rec["section_refs"][section]
 
 
 def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:

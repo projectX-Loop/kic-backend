@@ -18,7 +18,7 @@ from .fields import FIELD_NAMES, validation_fields
 from .tools import TOOL_GUIDE, needs_review   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
 
 # 보고서 작성에 보내는 근거 칸: 무엇에 대한 근거인지만, 값·상세(숫자 포함)는 뺀다
-_REF_FIELDS = ("id", "tool", "task", "fund_key", "rule_code", "outcome", "reason_code", "kind", "locator")
+_REF_FIELDS = ("id", "tool", "tasks", "fund_key", "rule_code", "outcome", "reason_code", "kind", "locator")
 
 
 def _task_brief(t: dict) -> dict:
@@ -46,7 +46,7 @@ def with_deps(plan: list[dict], task_id: int) -> set[int]:
 
 
 def _evidence_for(state: dict, task_ids: set[int]) -> list[dict]:
-    return [e for e in state.get("evidence", {}).values() if e.get("task") in task_ids]
+    return [e for e in state.get("evidence", {}).values() if task_ids & set(e["tasks"])]
 
 
 def _incomplete_sections(state: dict) -> list[str]:
