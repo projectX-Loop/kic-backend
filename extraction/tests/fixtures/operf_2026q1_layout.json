@@ -1,0 +1,270 @@
+{
+ "dpi": 200,
+ "threshold": 0.3,
+ "pages": [
+  {
+   "page": 1,
+   "seconds": 1.28,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.415,
+     "bbox": [
+      520.0,
+      105.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.98,
+     "bbox": [
+      93.0,
+      278.0,
+      1569.0,
+      2034.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 2,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.448,
+     "bbox": [
+      520.0,
+      105.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.979,
+     "bbox": [
+      93.0,
+      278.0,
+      1569.0,
+      2034.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 3,
+   "seconds": 0.04,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.415,
+     "bbox": [
+      520.0,
+      106.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.98,
+     "bbox": [
+      96.0,
+      278.0,
+      1569.0,
+      2035.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 4,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.496,
+     "bbox": [
+      520.0,
+      106.0,
+      1157.0,
+      249.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.98,
+     "bbox": [
+      91.0,
+      278.0,
+      1569.0,
+      2034.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 5,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.436,
+     "bbox": [
+      520.0,
+      106.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.979,
+     "bbox": [
+      95.0,
+      278.0,
+      1570.0,
+      2034.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 6,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.431,
+     "bbox": [
+      520.0,
+      106.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.98,
+     "bbox": [
+      93.0,
+      277.0,
+      1569.0,
+      2036.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 7,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.437,
+     "bbox": [
+      521.0,
+      105.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.979,
+     "bbox": [
+      91.0,
+      277.0,
+      1569.0,
+      2034.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 8,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "figure_title",
+     "score": 0.411,
+     "bbox": [
+      520.0,
+      106.0,
+      1157.0,
+      247.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.978,
+     "bbox": [
+      96.0,
+      278.0,
+      1569.0,
+      2035.0
+     ]
+    }
+   ]
+  },
+  {
+   "page": 9,
+   "seconds": 0.03,
+   "boxes": [
+    {
+     "label": "paragraph_title",
+     "score": 0.316,
+     "bbox": [
+      522.0,
+      106.0,
+      1157.0,
+      246.0
+     ]
+    },
+    {
+     "label": "table",
+     "score": 0.966,
+     "bbox": [
+      95.0,
+      274.0,
+      1563.0,
+      1300.0
+     ]
+    },
+    {
+     "label": "vision_footnote",
+     "score": 0.794,
+     "bbox": [
+      88.0,
+      1326.0,
+      1265.0,
+      1353.0
+     ]
+    },
+    {
+     "label": "vision_footnote",
+     "score": 0.788,
+     "bbox": [
+      88.0,
+      1357.0,
+      1065.0,
+      1386.0
+     ]
+    },
+    {
+     "label": "vision_footnote",
+     "score": 0.886,
+     "bbox": [
+      89.0,
+      1399.0,
+      1553.0,
+      1493.0
+     ]
+    }
+   ]
+  }
+ ]
+}
