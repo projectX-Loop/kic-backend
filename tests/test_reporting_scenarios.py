@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("langgraph")
 
 from reporting import nodes, runlog  # noqa: E402
-from reporting.fakes import TEMPLATES, VALIDATIONS  # noqa: E402
+from reporting.fakes import TEMPLATES, TOOLS, VALIDATIONS  # noqa: E402
 from reporting.run import SCENARIOS, run  # noqa: E402
 from reporting.tools import needs_review  # noqa: E402
 
@@ -99,10 +99,58 @@ def test_section_references_follow_erd(tmp_path, scenario: str) -> None:
         assert r["file_id"] == file_id
 
 
+def _checked(raw: dict, incomplete: list | None = None, validation_id: str = "10") -> list[str]:
+    """검증 결과 하나를 모은 상태에서 LLM 글(raw)을 보고서 검사에 넣는다."""
+    [row] = TOOLS["검증 결과 조회"](validation_id=validation_id)
+    return nodes._report_violations({"draft": {"raw": raw, "incomplete": incomplete or []}, "scope": {"fund_key": row["fund_key"]},
+                                     "template": TEMPLATES["tvpi"], "evidence": {row["id"]: row}})
+
+
 def test_report_check_rejects_section_outside_template() -> None:
-    state = {"draft": {"raw": {"performance": "a", "issues": "b", "extra": "c"}},
-             "template": TEMPLATES["tvpi"], "evidence": {}}
-    assert nodes._report_violations(state) == ["양식에 없는 절 'extra'"]
+    assert _checked({"performance": "{vr_10}", "issues": "b", "extra": "c"}) == ["양식에 없는 절 'extra'"]
+
+
+def test_report_check_requires_validation_citation() -> None:
+    assert _checked({"performance": "성과입니다.", "issues": "{vr_10}"}) == ["performance: 검증 결과 이름표 없음"]
+    assert _checked({"performance": "성과입니다.", "issues": "검토 항목입니다."}) == [
+        "performance: 검증 결과 이름표 없음", "검토 대기 항목이 본문에 없음 {vr_10}"]
+    # 판정 일치면 검토 대기 항목이 아니라서 issues에 없어도 된다
+    assert _checked({"performance": "{vr_12}", "issues": "{n_review}건입니다."}, validation_id="12") == []
+    # 근거를 못 모은 미완 절은 근거 부족이라고만 써도 된다
+    assert _checked({"performance": "근거가 부족합니다.", "issues": "{vr_10}"}, [{"sections": ["performance"]}]) == []
+
+
+@pytest.mark.parametrize("number", ["1.30배", "1.30", "1,000억", "14.2%", "3건"])
+def test_report_check_rejects_raw_numbers(number: str) -> None:
+    [violation] = _checked({"performance": f"{{vr_10}} {number}", "issues": "{vr_10}"})
+    assert violation.startswith("performance: 이름표 없이 쓴 숫자")
+
+
+def test_report_check_allows_numbers_in_fund_name_and_date() -> None:
+    [row] = TOOLS["검증 결과 조회"](validation_id="10")
+    state = {"draft": {"raw": {"performance": "Fund 2006의 2026-03-31 기준 {vr_10}", "issues": "{vr_10}"}},
+             "scope": {"fund_key": "Fund 2006", "as_of_date": "2026-03-31"},
+             "template": TEMPLATES["tvpi"], "evidence": {"vr_10": row}}
+    assert nodes._report_violations(state) == []
+
+
+def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:
+    """미완 안내는 보고서 검사를 거치지 않으므로 LLM이 쓴 목표·이유가 보고서에 실리면 안 된다."""
+    real = nodes.call_json
+
+    def finish_early(node, purpose, state, config, **kw):
+        out, n = real(node, purpose, state, config, **kw)
+        if purpose == "plan":
+            out = {"tasks": [{**t, "goal": "LLM 목표 9.99배"} for t in out["tasks"]]}
+        if purpose == "progress":
+            out = {"decision": "finish", "reason": "LLM 이유 9.99배"}
+        return out, n
+
+    monkeypatch.setattr(nodes, "call_json", finish_early)
+    rec = _record(tmp_path, "normal")
+    assert rec["status"] == "partial"
+    assert rec["report"]["incomplete"] == "[미완] 작업2 검토 필요 항목 — 남은 작업을 두고 종료"
+    assert "9.99" not in "".join(rec["report"].values())
 
 
 def test_original_and_correction_do_not_mix(tmp_path) -> None:

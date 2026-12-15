@@ -21,7 +21,8 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "template_code": "tvpi",
         "name": "TVPI 운용성과 보고",
         "sections": [
-            {"id": "performance", "title": "TVPI 성과", "required": True},
+            {"id": "performance", "title": "TVPI 성과", "required": True,
+             "must_cite_validation": True},      # 검증 결과 이름표가 없으면 보고서 검사에서 걸린다
             {"id": "issues", "title": "검토 필요 항목", "required": True},
         ],
     }

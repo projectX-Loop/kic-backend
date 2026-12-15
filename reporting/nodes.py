@@ -25,7 +25,7 @@ from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
 
 TAG = re.compile(r"\{([A-Za-z0-9_]+)\}") # 이름표 {참조ID} (지표·검증 결과 등의 ID)
-RAW_NUMBER = re.compile(r"\d+(?:\.\d+)?\s*(?:%|x|배|bp)") # LLM이 직접 쓴 숫자
+RAW_NUMBER = re.compile(r"\d[\d,.]*") # LLM이 직접 쓴 숫자 (단위가 없거나 "1,000억"이어도. 펀드 이름·기준일 속 숫자는 검사 때 뺀다)
 STATUS_WORDS = re.compile(r"(?<!불)일치|검증 완료|비교 가능") # 상태 판정은 코드·사람 몫 (LLM이 직접 쓰면 안 됨)
 BUILTIN_TAGS = {"n_review"} # 코드가 계산해서 채우는 이름표
 
@@ -168,7 +168,7 @@ def plan_checker(state: dict, config: RunnableConfig) -> dict:
         log.log("plan_checker", "limit_hit", "fail", "재계획이 검사에 걸림 → 지금까지 근거로 작성 (미완 표시)")
         plan = [{**t, "status": "failed"} if t["status"] == "pending" else t for t in state["plan"]]
         return {"plan_check": {"ok": False, "violations": v, "next": "composer"}, "plan": plan,
-                "stop_reason": "재계획 검사 실패: " + "; ".join(v)}
+                "stop_reason": "재계획이 계획 검사를 통과하지 못함"}   # 위반 내용은 LLM이 쓴 값이 섞여 로그에만 남긴다
     if state["plan_retry"] < PLAN_RETRY:
         return {"plan_check": {"ok": False, "violations": v, "next": "planner"},
                 "plan_retry": state["plan_retry"] + 1}
@@ -265,14 +265,14 @@ def progress_judge(state: dict, config: RunnableConfig) -> dict:
     if decision == "replan" and state["replan_count"] >= MAX_REPLANS:
         log.log("progress_judge", "limit_hit", "fail", f"재계획 {MAX_REPLANS}회 한도 → 지금 작업은 실패로 두고 마무리")
         cur["status"], decision = "failed", "finish"
-        stop_reason = f"재계획 한도({MAX_REPLANS}회) 도달: {reason}"
+        stop_reason = f"재계획 한도({MAX_REPLANS}회) 도달"   # stop_reason은 보고서에 실리므로 LLM이 쓴 이유는 로그에만
     elif decision != "replan":
         cur["status"] = "completed"              # replan이면 in_progress 그대로 → 재계획이 교체
     pending = any(t["status"] == "pending" for t in plan)
     if decision == "continue" and not pending:
         decision, reason = "finish", "남은 작업 없음"
     if decision == "finish" and pending and not stop_reason:
-        stop_reason = f"남은 작업을 두고 종료: {reason}"
+        stop_reason = "남은 작업을 두고 종료"
     log.log("progress_judge", "check", summary=f"{decision}: {reason} (작업{cur['id']} → {cur['status']})",
             data={"decision": decision, "task": cur["id"], "task_status": cur["status"], "llm": out})
     return {"plan": plan, "progress": {"decision": decision, "reason": reason}, "stop_reason": stop_reason,
@@ -364,7 +364,7 @@ def composer(state: dict, config: RunnableConfig) -> dict:
     raw = out["sections"]
     filled = {k: _fill(v, state["evidence"], {"n_review": len(queue)}) for k, v in raw.items()}
     if incomplete:                               # 미완 표시는 코드가 붙인다 (LLM 글 아님)
-        filled["incomplete"] = _incomplete_text(incomplete, state.get("stop_reason"))
+        filled["incomplete"] = _incomplete_text(incomplete, state)
     _log(state).log("composer", "check",
                     summary=f"초안 {len(raw)}개 절, 검토 대기 {len(queue)}건, 미완 {len(incomplete)}건",
                     data={"sections": sorted(raw), "review_ids": [q["id"] for q in queue],
@@ -395,23 +395,43 @@ def _incomplete(state: dict) -> list[dict]:
             if t["status"] in ("pending", "in_progress", "failed") or (t["status"] == "completed" and t.get("limited"))]
 
 
-def _incomplete_text(incomplete: list[dict], stop_reason: str | None) -> str:
-    parts = [f"작업{t['id']} {t['goal']}" + (f"({t['why']})" if t["why"] else "") for t in incomplete]
+def _incomplete_text(incomplete: list[dict], state: dict) -> str:
+    """미완 안내. 보고서 검사를 거치지 않으므로 LLM이 쓴 글(작업 목표·판단 이유)은 넣지 않고 절 이름과 코드가 정한 사유만 쓴다."""
+    titles = {s["id"]: s["title"] for s in state["template"]["sections"]}
+    parts = [f"작업{t['id']} " + "·".join(titles.get(s, s) for s in t["sections"])
+             + (f"({t['why']})" if t["why"] else "") for t in incomplete]
+    stop_reason = state.get("stop_reason")
     return "[미완] " + "; ".join(parts) + (f" — {stop_reason}" if stop_reason else "")
 
 
 # =================================================================== 9. 보고서 검사 (코드)
+def _missing_citations(state: dict, raw: dict) -> list[str]:
+    """꼭 있어야 할 검증 결과 인용이 빠졌는지. 근거를 못 모은 미완 절은 인용할 게 없을 수 있어 뺀다."""
+    unfinished = {s for t in state["draft"].get("incomplete", []) for s in t["sections"]}
+    validations = {k for k, e in state["evidence"].items() if "calculation_status" in e}
+    v = [f"{s['id']}: 검증 결과 이름표 없음" for s in state["template"]["sections"]
+         if s.get("must_cite_validation") and s["id"] not in unfinished
+         and not validations & set(TAG.findall(raw.get(s["id"], "")))]
+    cited = {t for text in raw.values() for t in TAG.findall(text)}
+    v += [f"검토 대기 항목이 본문에 없음 {{{k}}}" for k, e in state["evidence"].items() if needs_review(e) and k not in cited]
+    return v
+
+
 def _report_violations(state: dict) -> list[str]:
     raw = state["draft"]["raw"]
     required = [s["id"] for s in state["template"]["sections"] if s["required"]]
     v = [f"필수 절 빠짐 '{s}'" for s in required if not raw.get(s, "").strip()]
     sections = {s["id"] for s in state["template"]["sections"]}
     v += [f"양식에 없는 절 '{s}'" for s in raw if s not in sections]   # 절 인용이 없는 절을 가리키지 않게
+    v += _missing_citations(state, raw)
     known = set(state["evidence"]) | BUILTIN_TAGS
+    names = [x for x in (state["scope"]["fund_key"], state["scope"].get("as_of_date")) if x]
     for sec, text in raw.items():
         if unknown := [t for t in TAG.findall(text) if t not in known]:
             v.append(f"{sec}: 모르는 이름표 {unknown}")
         plain = TAG.sub("", text)
+        for name in names:
+            plain = plain.replace(name, "")
         if nums := [m.group(0) for m in RAW_NUMBER.finditer(plain)]:
             v.append(f"{sec}: 이름표 없이 쓴 숫자 {nums}")
         if words := STATUS_WORDS.findall(plain):
@@ -428,7 +448,7 @@ def _fallback_draft(state: dict, incomplete: list[dict]) -> dict:
         filled[s["id"]] = f"[자동 양식] {s['title']}: " + ("; ".join(_fmt(e) for e in used) or "근거 없음")
         refs[s["id"]] = [_reference(e) for e in sorted(used, key=lambda e: e["id"])]
     if incomplete:
-        filled["incomplete"] = _incomplete_text(incomplete, state.get("stop_reason"))
+        filled["incomplete"] = _incomplete_text(incomplete, state)
     return {"raw": {}, "filled": filled, "refs": refs, "fallback": True, "incomplete": incomplete}
 
 
