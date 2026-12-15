@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from .config import MAX_TASKS
+from .errors import BadJSON
 from .tools import TOOL_SCHEMAS
 
 # ------------------------------------------------------------------ 양식 (첫 범위 1종)
@@ -107,10 +108,6 @@ TOOLS = {name: globals()[s["fn"]] for name, s in TOOL_SCHEMAS.items()}
 
 
 # ------------------------------------------------------------------ 가짜 LLM
-class BadJSON(Exception):
-    """LLM이 형식이 틀린 응답을 낸 상황을 흉내낸다."""
-
-
 def _value_evidence(vid: str, role: str) -> str:
     """검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자)."""
     inp = next(i for i in VALIDATIONS[vid]["inputs"] if i["role"] == role)

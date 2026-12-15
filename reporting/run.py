@@ -3,6 +3,7 @@
   python -m reporting.run                     # normal 한 번
   python -m reporting.run --scenario reject   # 시나리오 하나
   python -m reporting.run --all               # 전부
+  python -m reporting.run --llm openai        # 실제 LLM으로 (키·모델은 환경 변수, 시나리오의 가짜 응답은 안 씀)
   python -m reporting.run --ask               # 담당자 확인을 직접 입력 (approve / reject 사유)
 
 로그: logs/{run_id}.jsonl, 최종 기록: logs/{run_id}_report.json (실행한 위치 기준, REPORTING_LOG_DIR로 변경)
@@ -63,12 +64,12 @@ def _ask(payload: dict) -> dict:
     return {"action": ans, "reason": "", "reviewer": "사용자"}
 
 
-def run(name: str, ask: bool = False) -> str:
+def run(name: str, ask: bool = False, llm: str = "fake") -> str:
     sc = SCENARIOS[name]
     run_id = f"{datetime.now():%m%d-%H%M%S}-{name}"
     print(f"\n===== {name}  (run_id={run_id}) =====")
     app = build_graph()
-    cfg = {"configurable": {"thread_id": run_id, "scenario": name}}
+    cfg = {"configurable": {"thread_id": run_id, "scenario": name, "llm": llm}}
     if "max_llm_calls" in sc:
         cfg["configurable"]["max_llm_calls"] = sc["max_llm_calls"]
     init = {"run_id": run_id, "request": {"request_id": str(uuid.uuid4()), "template_code": sc["template_code"],
@@ -88,9 +89,12 @@ def main() -> None:
     p.add_argument("--scenario", default="normal", choices=sorted(SCENARIOS))
     p.add_argument("--all", action="store_true")
     p.add_argument("--ask", action="store_true")
+    p.add_argument("--llm", default="fake", choices=["fake", "openai"])
     a = p.parse_args()
+    if a.all and a.llm != "fake":
+        p.error("--all은 가짜 LLM 갈림길 확인용 (실제 LLM은 --scenario로 하나씩)")
     names = list(SCENARIOS) if a.all else [a.scenario]
-    results = {n: run(n, a.ask) for n in names}
+    results = {n: run(n, a.ask, a.llm) for n in names}
     print("\n===== 결과 =====")
     for n, s in results.items():
         print(f"  {n:<13} {s}")

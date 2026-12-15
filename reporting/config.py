@@ -5,6 +5,8 @@ from pathlib import Path
 # 실행 로그·최종 기록 저장 위치. 패키지 폴더 밖(실행한 위치의 logs/)에 두고, 환경 변수로 바꿀 수 있다.
 LOG_DIR = Path(os.environ.get("REPORTING_LOG_DIR", "logs")).resolve()
 
+LLM_TIMEOUT_SECONDS = 60     # 실제 LLM 호출 1번의 제한 시간
+LLM_MAX_OUTPUT_TOKENS = 4000 # 실제 LLM 응답 1번의 길이 상한 (보통 400 이하. 공백을 끝없이 내는 경우가 있어 막는다 → 넘으면 형식 오류로 재시도)
 MAX_JSON_ATTEMPTS = 3        # LLM 응답 형식 오류 재시도
 PLAN_RETRY = 1               # 계획 검사에 걸렸을 때 재계획 횟수
 MAX_REPLANS = 2              # 진행 판단에서 고르는 재계획 한도
