@@ -95,24 +95,19 @@ def _origin(value: dict, metrics: dict[str, dict], evidence_places: dict[str, st
     return "; ".join(_where(s) for i in m["inputs"] if i["role"] == value["field"] for s in i["sources"] if s["role"] == "VALUE") or "-"
 
 
-def to_markdown(record: dict, titles: dict[str, str]) -> str:
-    trace, metrics = record["trace"], {m["id"]: m for m in record["trace"]["metrics"]}
+def values_markdown(record: dict, titles: dict[str, str]) -> list[str]:
+    """보고서에 나온 값 → 출처."""
+    metrics = {m["id"]: m for m in record["trace"]["metrics"]}
     places = {f"ev_{s['evidence_id']}": _where(s) for m in metrics.values() for i in m["inputs"] for s in i["sources"]}
-    llm = record["llm"]
-    out = [f"# 추적 기록 · {record['run_id']}", "",
-           f"- 상태: {record['status']}",
-           f"- 요청: 양식 {record['request']['template_code']} · 검증 {record['request']['validation_id']}",
-           f"- LLM: {llm['mode']}" + (f" ({llm['model']})" if llm["model"] else ""),
-           "- 데이터: " + ("합성 데이터 (실제 원문 PDF 없음)" if record["synthetic"] else "실제 문서"), "",
-           "## 1. 보고서", ""]
-    for sec, text in record["report"].items():
-        out += [f"**{titles.get(sec, '안내')}**", "", text, ""]
-    out += ["## 2. 보고서에 나온 값의 출처", "",
-            *_table(["절", "값", "보고서 표기", "어디서 왔나"],
-                    [[titles.get(v["section"], v["section"]), v["name"], v["shown"], _origin(v, metrics, places)]
-                     for v in trace["report_values"]]),
-            "## 3. 계산과 판정", ""]
-    for m in metrics.values():
+    return _table(["절", "값", "보고서 표기", "어디서 왔나"],
+                  [[titles.get(v["section"], v["section"]), v["name"], v["shown"], _origin(v, metrics, places)]
+                   for v in record["trace"]["report_values"]])
+
+
+def metrics_markdown(record: dict) -> list[str]:
+    """검증 결과마다 판정 → 공시값·재계산값 → 산식 → 입력값과 원문 위치."""
+    out = []
+    for m in record["trace"]["metrics"]:
         judged = OUTCOME_KO.get(m["outcome"], m["outcome"] or "판정 없음")
         out += [f"### {m['rule_code']} · 검증 {m['validation_id']}", "",
                 f"- 대상: {m['fund_key']} · 문서 기준일 {m['as_of_date']} (요청 {m['expected_as_of_date']}) · 산출 기준 {m['basis']} · 파일 {m['file_id']}",
@@ -126,14 +121,44 @@ def to_markdown(record: dict, titles: dict[str, str]) -> str:
                             [[ROLE_KO.get(i["role"], i["role"]), i["raw_value"], i["value"],
                               " ".join(filter(None, [i["currency"], f"×{i['scale']}" if i["scale"] not in (None, "1") else None])),
                               "; ".join(("단위: " if s["role"] == "UNIT" else "") + _where(s) for s in i["sources"])] for i in m["inputs"]])]
+    return out
+
+
+def steps_markdown(record: dict, titles: dict[str, str]) -> list[str]:
+    """작업 단계와 선행 관계·상태·조회한 근거."""
     found = {t["id"]: [i for x in record["lookups"] if x["task"] == t["id"] for i in x["result_ids"]] for t in record["plan"]}
-    out += ["## 4. 작업 단계", "",
-            *_table(["작업", "목적", "보고서 절", "대상·기준일", "선행 작업", "상태", "조회한 근거", "미완 사유"],
-                    [[t["id"], t["goal"], "·".join(titles.get(s, s) for s in t["sections"]), f"{'·'.join(t['targets'])} · {t['period']}",
-                      ", ".join(map(str, t["depends_on"])), _STATUS_KO.get(t["status"], t["status"]),
-                      ", ".join(dict.fromkeys(found[t["id"]])), t.get("limited")] for t in record["plan"]]),
-            "## 5. 조회 기록", "",
-            *_table(["작업", "고른 쪽", "툴", "조회 범위", "결과"],
-                    [[x["task"], "코드(필수)" if x["by"] == "code" else "LLM", x["tool"], ", ".join(f"{k}={v}" for k, v in x["args"].items()),
-                      _LOOKUP_KO[x["status"]] + (f" ({', '.join(x['result_ids'])})" if x["result_ids"] else "")] for x in record["lookups"]])]
+    return _table(["작업", "목적", "보고서 절", "대상·기준일", "선행 작업", "상태", "조회한 근거", "미완 사유"],
+                  [[t["id"], t["goal"], "·".join(titles.get(s, s) for s in t["sections"]), f"{'·'.join(t['targets'])} · {t['period']}",
+                    ", ".join(map(str, t["depends_on"])), _STATUS_KO.get(t["status"], t["status"]),
+                    ", ".join(dict.fromkeys(found[t["id"]])), t.get("limited")] for t in record["plan"]])
+
+
+def lookups_markdown(record: dict) -> list[str]:
+    """조회 범위와 결과 (빈 결과·에러 포함)."""
+    return _table(["작업", "고른 쪽", "툴", "조회 범위", "결과"],
+                  [[x["task"], "코드(필수)" if x["by"] == "code" else "LLM", x["tool"], ", ".join(f"{k}={v}" for k, v in x["args"].items()),
+                    _LOOKUP_KO[x["status"]] + (f" ({', '.join(x['result_ids'])})" if x["result_ids"] else "")] for x in record["lookups"]])
+
+
+def data_label(record: dict) -> str:
+    return "합성 데이터 (실제 원문 PDF 없음)" if record["synthetic"] else "실제 문서"
+
+
+def llm_label(llm: dict) -> str:
+    return llm["mode"] + (f" ({llm['model']})" if llm["model"] else "")
+
+
+def to_markdown(record: dict, titles: dict[str, str]) -> str:
+    out = [f"# 추적 기록 · {record['run_id']}", "",
+           f"- 상태: {record['status']}",
+           f"- 요청: 양식 {record['request']['template_code']} · 검증 {record['request']['validation_id']}",
+           f"- LLM: {llm_label(record['llm'])}",
+           f"- 데이터: {data_label(record)}", "",
+           "## 1. 보고서", ""]
+    for sec, text in record["report"].items():
+        out += [f"**{titles.get(sec, '안내')}**", "", text, ""]
+    out += ["## 2. 보고서에 나온 값의 출처", "", *values_markdown(record, titles),
+            "## 3. 계산과 판정", "", *metrics_markdown(record),
+            "## 4. 작업 단계", "", *steps_markdown(record, titles),
+            "## 5. 조회 기록", "", *lookups_markdown(record)]
     return "\n".join(out)

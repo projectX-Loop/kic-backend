@@ -8,6 +8,7 @@ LLM에 보낼 데이터는 context.py가 노드별로 고르고, 지시문은 pr
 from __future__ import annotations
 
 import json
+import os
 import time
 from typing import Any
 
@@ -39,6 +40,12 @@ def _raw_call(llm: str, purpose: str, scenario: str, state: dict, messages: list
     if llm == "fake":
         return fake_llm(purpose, scenario, state, attempt)   # 시나리오 흉내에 State가 필요하다
     raise ValueError(f"모르는 LLM 설정: {llm}")
+
+
+def llm_setting(config: dict) -> dict[str, str | None]:
+    """이번 실행에 쓴 LLM (기록용)."""
+    mode = config["configurable"].get("llm", "fake")
+    return {"mode": mode, "model": os.environ.get("REPORTING_LLM_MODEL") if mode == "openai" else None}
 
 
 def _size(x: Any) -> int:

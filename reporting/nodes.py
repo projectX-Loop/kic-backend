@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import time
 from typing import Any
@@ -24,7 +23,7 @@ from .context import with_deps
 from .fakes import SYNTHETIC, TEMPLATES, TOOLS
 from .fields import disclosed_page, validation_fields, validation_note
 from .tools import NEED_SOURCES, TOOL_SCHEMAS, needs_review
-from .llm import LLMFailed, call_json
+from .llm import LLMFailed, call_json, llm_setting
 from .runlog import get_logger, logged_node
 from .trace import build_trace, to_markdown
 
@@ -380,7 +379,7 @@ def _tag_value(ref: str, field: str, evidence: dict, builtins: dict) -> str | No
     return _fmt(e)
 
 
-def _fill(text: str, evidence: dict, builtins: dict) -> str:
+def fill_tags(text: str, evidence: dict, builtins: dict) -> str:
     """이름표를 값으로 바꾸고, 값 이름표로 쓴 검증 결과는 절 끝에 확인 필요·출처 표시를 한 번 붙인다 (LLM이 빠뜨릴 수 없게)."""
     def rep(m: re.Match) -> str:
         v = _tag_value(m.group(1), m.group(2) or "", evidence, builtins)
@@ -410,7 +409,7 @@ def composer(state: dict, config: RunnableConfig) -> dict:
         return {"draft": _fallback_draft(state, incomplete), "review_queue": queue,
                 "counters": _bump(state, llm_calls=e.attempts)}
     raw = out["sections"]
-    filled = {k: _fill(v, state["evidence"], {"n_review": len(queue)}) for k, v in raw.items()}
+    filled = {k: fill_tags(v, state["evidence"], {"n_review": len(queue)}) for k, v in raw.items()}
     if incomplete:                               # 미완 표시는 코드가 붙인다 (LLM 글 아님)
         filled["incomplete"] = _incomplete_text(incomplete, state)
     _log(state).log("composer", "check",
@@ -480,19 +479,24 @@ def _report_violations(state: dict) -> list[str]:
     sections = {s["id"] for s in state["template"]["sections"]}
     v += [f"양식에 없는 절 '{s}'" for s in raw if s not in sections]   # 절 인용이 없는 절을 가리키지 않게
     v += _missing_citations(state, raw)
-    builtins = dict.fromkeys(BUILTIN_TAGS, 0)
-    names = [x for x in (state["scope"]["fund_key"], state["scope"].get("as_of_date")) if x]
     for sec, text in raw.items():
-        if unknown := [f"{ref}.{f}" if f else ref for ref, f in TAG.findall(text)
-                       if _tag_value(ref, f, state["evidence"], builtins) is None]:
-            v.append(f"{sec}: 모르는 이름표이거나 값이 없음 {unknown}")
-        plain = TAG.sub("", text)
-        for name in names:
-            plain = plain.replace(name, "")
-        if nums := [m.group(0) for m in RAW_NUMBER.finditer(plain)]:
-            v.append(f"{sec}: 이름표 없이 쓴 숫자 {nums}")
-        if words := STATUS_WORDS.findall(plain):
-            v.append(f"{sec}: 상태 단정 표현 {words}")
+        v += text_violations(sec, text, state["evidence"], state["scope"])
+    return v
+
+
+def text_violations(where: str, text: str, evidence: dict, scope: dict) -> list[str]:
+    """LLM이 쓴 글 하나의 이름표·숫자·판정 표현 검사 (보고서 절과 후속 요청 답변이 같이 쓴다)."""
+    v, builtins = [], dict.fromkeys(BUILTIN_TAGS, 0)
+    if unknown := [f"{ref}.{f}" if f else ref for ref, f in TAG.findall(text)
+                   if _tag_value(ref, f, evidence, builtins) is None]:
+        v.append(f"{where}: 모르는 이름표이거나 값이 없음 {unknown}")
+    plain = TAG.sub("", text)
+    for name in filter(None, (scope["fund_key"], scope.get("as_of_date"))):
+        plain = plain.replace(name, "")
+    if nums := [m.group(0) for m in RAW_NUMBER.finditer(plain)]:
+        v.append(f"{where}: 이름표 없이 쓴 숫자 {nums}")
+    if words := STATUS_WORDS.findall(plain):
+        v.append(f"{where}: 상태 단정 표현 {words}")
     return v
 
 
@@ -580,16 +584,17 @@ def commit(state: dict, config: RunnableConfig) -> dict:
     else:
         status = "completed"
     record = {
-        "run_id": state["run_id"], "status": status, "request": state["request"],
+        "run_id": state["run_id"], "status": status, "request": state["request"], "scope": state["scope"],
         "notice": state.get("notice"),
         "report": (state.get("draft") or {}).get("filled"), "fallback": (state.get("draft") or {}).get("fallback"),
         "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용 (검증 인용·직접 인용, DB section_reference로)
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
         "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
-        "review": state.get("review"), "plan": state["plan"], "lookups": state["lookups"], "counters": state["counters"],
+        "review": state.get("review"), "plan": state["plan"], "lookups": state["lookups"],
+        "evidence": state["evidence"],           # 툴이 돌려준 원본. 후속 요청은 다시 조회하지 않고 이걸로 답한다
+        "counters": state["counters"],
         "synthetic": SYNTHETIC,
-        "llm": {"mode": (mode := config["configurable"].get("llm", "fake")),
-                "model": os.environ.get("REPORTING_LLM_MODEL") if mode == "openai" else None},
+        "llm": llm_setting(config),
     }
     if state.get("draft"):                       # 보고서가 있으면 값 → 계산 → 원문을 따라갈 추적 기록도 남긴다
         record["trace"] = build_trace(_draft_tags(state), state["evidence"])

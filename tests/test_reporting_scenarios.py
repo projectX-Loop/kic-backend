@@ -144,13 +144,13 @@ def test_validation_fields_show_values_with_units_and_skip_missing() -> None:
 
 def test_note_is_added_by_code_once_per_section() -> None:
     evidence = {"vr_10": _row("10")}
-    text = nodes._fill("공시 {vr_10.disclosed}, 재계산 {vr_10.computed}입니다.", evidence, {})
+    text = nodes.fill_tags("공시 {vr_10.disclosed}, 재계산 {vr_10.computed}입니다.", evidence, {})
     assert text == "공시 1.30배, 재계산 1.30배입니다. [확인 필요: 허용오차·반올림 정책 미정으로 판정 보류] [출처 파일 1 p.1]"
-    assert nodes._fill("사유는 {vr_10.reason}입니다.", evidence, {}).endswith("입니다. [확인 필요] [출처 파일 1 p.1]")
+    assert nodes.fill_tags("사유는 {vr_10.reason}입니다.", evidence, {}).endswith("입니다. [확인 필요] [출처 파일 1 p.1]")
     [quote] = TOOLS["근거 조회"](file_id="1", evidence_id="105")     # 원문 인용에 출처가 있으면 표시에서는 뺀다
-    both = nodes._fill("공시 {vr_10.disclosed}, 원문 {ev_105}", {**evidence, "ev_105": quote}, {})
+    both = nodes.fill_tags("공시 {vr_10.disclosed}, 원문 {ev_105}", {**evidence, "ev_105": quote}, {})
     assert both.count("[출처") == 1 and "확인 필요" in both
-    assert nodes._fill("결과는 {vr_10}", evidence, {}).count("확인 필요") == 1
+    assert nodes.fill_tags("결과는 {vr_10}", evidence, {}).count("확인 필요") == 1
 
 
 def test_report_check_requires_available_values() -> None:
@@ -255,7 +255,7 @@ def test_missing_source_is_marked_apart_from_mismatch(monkeypatch, tmp_path) -> 
 
 def test_mismatch_and_missing_source_are_both_shown() -> None:
     evidence = {"vr_15": _row("15", unverified=["residual"])}
-    text = nodes._fill("공시 {vr_15.disclosed}", evidence, {})
+    text = nodes.fill_tags("공시 {vr_15.disclosed}", evidence, {})
     assert "[확인 필요: 공시값과 재계산값 불일치] [근거 미확인: 잔존가치]" in text
 
 
