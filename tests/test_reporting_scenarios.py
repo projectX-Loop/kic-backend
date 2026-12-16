@@ -259,6 +259,35 @@ def test_mismatch_and_missing_source_are_both_shown() -> None:
     assert "[확인 필요: 공시값과 재계산값 불일치] [근거 미확인: 잔존가치]" in text
 
 
+def test_trace_links_report_value_to_calculation_and_source(tmp_path) -> None:
+    rec = _record(tmp_path, "mismatch")
+    shown = {v["name"]: v["shown"] for v in rec["trace"]["report_values"] if v["section"] == "performance"}
+    assert (shown["공시 TVPI"], shown["재계산 TVPI"]) == ("1.62배", "1.58배")
+    [m] = rec["trace"]["metrics"]
+    assert m["formula_with_values"] == "(60,000,000 + 98,000,000) ÷ 100,000,000 = 1.58"
+    residual = next(i for i in m["inputs"] if i["role"] == "residual")
+    assert [(s["file_id"], s["page"], s["raw_text"]) for s in residual["sources"]] == [("6", 1, "$98.0"), ("6", 1, "USD in millions")]
+    [path] = tmp_path.glob("*_trace.md")
+    text = path.read_text(encoding="utf-8")
+    assert "합성 데이터" in text and "판정: **불일치**" in text and "원문 \"1.62x\"" in text
+
+
+def test_trace_shows_missing_source_and_missing_calculation(tmp_path) -> None:
+    run("unverified")
+    [path] = tmp_path.glob("*_trace.md")
+    assert "Net Asset Value · **근거 미확인**" in path.read_text(encoding="utf-8")
+    path.unlink()
+    run("missing_input")
+    [path] = tmp_path.glob("*_trace.md")
+    assert "계산: 하지 못함" in path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("scenario", EXPECTED_STATUS)
+def test_trace_exists_only_with_a_report(tmp_path, scenario: str) -> None:
+    rec = _record(tmp_path, scenario)
+    assert len(list(tmp_path.glob("*_trace.md"))) == ("trace" in rec) == bool(rec["report"])
+
+
 def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:
     """미완 안내는 보고서 검사를 거치지 않으므로 LLM이 쓴 목표·이유가 보고서에 실리면 안 된다."""
     real = nodes.call_json

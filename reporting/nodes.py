@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from typing import Any
@@ -20,11 +21,12 @@ from langgraph.types import interrupt
 from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS_PER_TASK,
                     PLAN_RETRY, REPORT_REWRITE)
 from .context import with_deps
-from .fakes import TEMPLATES, TOOLS
+from .fakes import SYNTHETIC, TEMPLATES, TOOLS
 from .fields import disclosed_page, validation_fields, validation_note
 from .tools import NEED_SOURCES, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
+from .trace import build_trace, to_markdown
 
 TAG = re.compile(r"\{([A-Za-z0-9_]+)(?:\.([a-z_]+))?\}") # 이름표 {참조ID} 또는 검증 결과의 값 하나 {참조ID.이름} (이름은 fields.py)
 RAW_NUMBER = re.compile(r"\d[\d,.]*") # LLM이 직접 쓴 숫자 (단위가 없거나 "1,000억"이어도. 펀드 이름·기준일 속 숫자는 검사 때 뺀다)
@@ -557,6 +559,15 @@ def human_review(state: dict, config: RunnableConfig) -> dict:
 
 
 # =================================================================== 11. 기록 확정 (코드)
+def _draft_tags(state: dict) -> dict[str, list[tuple[str, str]]]:
+    """절마다 쓰인 이름표 (참조 ID, 값 이름). 자동 양식은 LLM 글이 없어 절 인용에서 만든다."""
+    draft = state["draft"]
+    if not draft["fallback"]:
+        return {sec: TAG.findall(text) for sec, text in draft["raw"].items()}
+    return {sec: [(f"vr_{r['validation_id']}" if "validation_id" in r else f"ev_{r['evidence_id']}", "") for r in refs]
+            for sec, refs in draft["refs"].items()}
+
+
 @logged_node("commit")
 def commit(state: dict, config: RunnableConfig) -> dict:
     if state.get("notice"):
@@ -576,7 +587,14 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
         "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
         "review": state.get("review"), "plan": state["plan"], "lookups": state["lookups"], "counters": state["counters"],
+        "synthetic": SYNTHETIC,
+        "llm": {"mode": (mode := config["configurable"].get("llm", "fake")),
+                "model": os.environ.get("REPORTING_LLM_MODEL") if mode == "openai" else None},
     }
+    if state.get("draft"):                       # 보고서가 있으면 값 → 계산 → 원문을 따라갈 추적 기록도 남긴다
+        record["trace"] = build_trace(_draft_tags(state), state["evidence"])
+        titles = {s["id"]: s["title"] for s in state["template"]["sections"]}
+        (LOG_DIR / f"{state['run_id']}_trace.md").write_text(to_markdown(record, titles), encoding="utf-8")
     path = LOG_DIR / f"{state['run_id']}_report.json"
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
     c = state["counters"]

@@ -6,7 +6,7 @@
   python -m reporting.run --llm openai        # 실제 LLM으로 (키·모델은 환경 변수, 시나리오의 가짜 응답은 안 씀)
   python -m reporting.run --ask               # 담당자 확인을 직접 입력 (approve / reject 사유)
 
-로그: logs/{run_id}.jsonl, 최종 기록: logs/{run_id}_report.json (실행한 위치 기준, REPORTING_LOG_DIR로 변경)
+로그: logs/{run_id}.jsonl, 최종 기록: logs/{run_id}_report.json, 추적 기록: logs/{run_id}_trace.md (실행한 위치 기준, REPORTING_LOG_DIR로 변경)
 """
 from __future__ import annotations
 
