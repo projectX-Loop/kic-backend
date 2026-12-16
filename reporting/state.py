@@ -37,7 +37,7 @@ class AgentState(TypedDict, total=False): # 실행 하나 전체 단위
     current_task: int | None # plan 목록에서 지금 실행 중인 작업 위치
     
     # 실행 결과
-    evidence: dict[str, dict[str, Any]] # 참조 ID → 툴 결과 원본 + tool(부른 툴), tasks(조회한 작업 ID들)
+    evidence: dict[str, dict[str, Any]] # 참조 ID → 툴 결과 원본 + tool(부른 툴), tasks(조회한 작업 ID들), 검증 결과는 unverified(원문을 찾지 못한 입력값 역할)도
     lookups: list[dict[str, Any]] # 툴 조회 기록 task, by(code = 필수 조회 | llm), tool, args, status(found | empty | error), result_ids
     progress: dict[str, str] | None # 진행 판단 결과 : continue | replan | finish, reason(결정 이유)
 

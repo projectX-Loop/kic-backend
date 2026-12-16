@@ -198,7 +198,7 @@ def _lookup(state: dict, task_id: int, by: str, name: str, args: dict, evidence:
     for r in rows:
         # 같은 근거를 여러 작업이 조회할 수 있다. 덮어쓰지 않고 조회한 작업을 모두 남긴다
         owners = evidence.get(r["id"], {}).get("tasks", [])
-        evidence[r["id"]] = {**r, "tool": name, "tasks": sorted({*owners, task_id})}
+        evidence[r["id"]] = {**evidence.get(r["id"], {}), **r, "tool": name, "tasks": sorted({*owners, task_id})}
     entry.update(status="found" if rows else "empty", result_ids=[r["id"] for r in rows])
     _log(state).log("executor", "tool_call", summary=f"[{who}] {name}({args}) → {len(rows)}건", data=dict(entry), duration_ms=ms)
     return entry
@@ -212,7 +212,18 @@ def _required_lookups(state: dict, task: dict, evidence: dict, lookups: list[dic
         ids = {ev["evidence_id"]: None for ref in done[0]["result_ids"]          # 순서를 지키며 중복만 뺀다
                for inp in evidence[ref]["inputs"] for ev in inp["evidence"]}
         done += [_lookup(state, task["id"], "code", "근거 조회", {"evidence_id": i}, evidence, lookups) for i in ids]
+        _mark_unverified(evidence)
     return done
+
+
+def _mark_unverified(evidence: dict) -> None:
+    """검증 결과마다 원문(VALUE 근거)을 찾지 못한 입력값의 역할을 unverified에 적는다 → 근거 미확인 표시·검토 대기."""
+    found = {(e["file_id"], e["evidence_id"]) for e in evidence.values() if "raw_text" in e}
+    for ref, e in evidence.items():
+        if "calculation_status" in e:
+            evidence[ref] = {**e, "unverified": [
+                i["role"] for i in e["inputs"]
+                if not any(ev["role"] == "VALUE" and (e["file_id"], ev["evidence_id"]) in found for ev in i["evidence"])]}
 
 
 @logged_node("executor")
@@ -381,9 +392,9 @@ def _fill(text: str, evidence: dict, builtins: dict) -> str:
 
 
 def _review_items(evidence: dict) -> list[dict]:
-    """담당자가 확인할 항목: 판정이 보류·불일치인 검증 결과. 승인해도 기록에서 지우지 않는다."""
+    """담당자가 확인할 항목: 판정이 보류·불일치이거나 원문을 찾지 못한 값이 있는 검증 결과. 승인해도 기록에서 지우지 않는다."""
     return [{"id": e["id"], "validation_id": e["validation_id"], "file_id": e["file_id"], "outcome": e["outcome"],
-             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "page": disclosed_page(e)}
+             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "unverified": e.get("unverified", []), "page": disclosed_page(e)}
             for e in evidence.values() if needs_review(e)]
 
 

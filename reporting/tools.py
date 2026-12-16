@@ -51,8 +51,9 @@ OUTCOME_KO = {"held": "보류", "match": "일치", "mismatch": "불일치"}
 
 
 def needs_review(row: dict) -> bool:
-    """검증 결과 행이 담당자 확인 대상인지. 일치만 빼고 보류·불일치·모르는 판정은 모두 대상 (자동 통과 없음)."""
-    return "calculation_status" in row and row.get("outcome") != "match"
+    """검증 결과 행이 담당자 확인 대상인지. 일치만 빼고 보류·불일치·모르는 판정은 모두 대상 (자동 통과 없음).
+    판정이 일치여도 원문을 찾지 못한 입력값(unverified)이 있으면 대상이다."""
+    return "calculation_status" in row and (row.get("outcome") != "match" or bool(row.get("unverified")))
 
 
 # 작업 계획·실행기 입력용 요약 (context.py가 씀)

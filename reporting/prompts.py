@@ -25,12 +25,13 @@ PROMPTS = {
 - 없는 근거만 조회한다. done_criteria에 없는 근거는 조회하지 않고, 이미 있는 근거는 다시 조회하지 않는다.
 - "입력값 원문" = 검증 결과 inputs에 있는 입력값마다 달린 근거. 그 evidence_id로 근거 조회를 부른다.
   inputs에 없는 값은 원문에도 없는 것이므로 조회하지 않는다.
+- 검증 결과의 unverified에 있는 값은 코드가 찾아 봤지만 원문이 없는 것이므로 다시 조회하지 않는다.
 - tool_log에 에러가 있으면 인자를 고쳐 다시 부른다.
 출력 {action: call, tool, args, reason} 또는 {action: done, reason}. reason은 짧은 한 문장""",
     "progress":    "지금 작업(task)의 done_criteria에 있는 근거가 evidence에 다 있는지만 보고 다음 진행을 고른다. "
                    "goal이나 다른 이유로 근거를 더 요구하지 않는다. "
                    "continue = 지금 작업은 됐고 남은 작업(pending)으로 넘어감, finish = pending이 비어 보고서 작성으로 넘어감, "
-                   "replan = done_criteria의 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함. 검증 결과에 값이 원래 없는 것은 근거 부족이 아님). "
+                   "replan = done_criteria의 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함. 검증 결과에 값이 원래 없는 것과 unverified에 있는 값은 근거 부족이 아님). "
                    "출력 {decision, reason}",
     "replan":      """재계획 사유(reason)를 보고 남은 근거 조회 작업만 새로 짠다. 교체될 작업(replacing)과 이전 남은 작업(old_remaining)은 버려진다.
 - uncovered_sections의 절을 빠짐없이 넣는다. 절 하나에 작업 하나, 작업은 max_tasks개 이하.

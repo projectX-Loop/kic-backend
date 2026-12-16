@@ -24,6 +24,7 @@ EXPECTED_STATUS = {
     "no_disclosed": "completed",
     "mismatch": "completed",
     "period_mismatch": "completed",
+    "unverified": "completed",
     "missing_info": "held",
     "unsupported_template": "held",
     "json_retry": "completed",
@@ -239,6 +240,23 @@ def test_failed_required_lookup_is_recorded_and_marked_incomplete(monkeypatch, t
     rec = _record(tmp_path, "normal")
     assert rec["status"] == "partial" and "[미완] 작업1" in rec["report"]["incomplete"]
     assert [x["status"] for x in rec["lookups"] if x["tool"] == "근거 조회"] == ["error"] * 5
+
+
+def test_missing_source_is_marked_apart_from_mismatch(monkeypatch, tmp_path) -> None:
+    """판정이 일치여도 원문을 찾지 못한 값은 근거 미확인으로 표시하고 담당자에게 올린다. 불일치 표시와 섞지 않는다."""
+    _patch_llm(monkeypatch, "tool_choice", {"action": "done", "reason": "조회 안 함"})
+    rec = _record(tmp_path, "unverified")
+    assert "[근거 미확인: 잔존가치]" in rec["report"]["performance"]
+    assert "확인 필요" not in rec["report"]["performance"]
+    assert "원문 근거 미확인" in rec["report"]["issues"]
+    assert [(i["outcome"], i["unverified"]) for i in rec["review_items"]] == [("match", ["residual"])]
+    assert [x["args"]["evidence_id"] for x in rec["lookups"] if x["status"] == "empty"] == ["804"]
+
+
+def test_mismatch_and_missing_source_are_both_shown() -> None:
+    evidence = {"vr_15": _row("15", unverified=["residual"])}
+    text = nodes._fill("공시 {vr_15.disclosed}", evidence, {})
+    assert "[확인 필요: 공시값과 재계산값 불일치] [근거 미확인: 잔존가치]" in text
 
 
 def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:

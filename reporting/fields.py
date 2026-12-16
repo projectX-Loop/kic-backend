@@ -9,6 +9,7 @@ from .tools import OUTCOME_KO, needs_review
 ROLES = ("contributed", "distributed", "residual")
 FIELD_NAMES = ("fund", "as_of", "basis", "disclosed", "computed", "difference", *ROLES, "reason", "action")
 
+ROLE_KO = {"disclosed": "공시 TVPI", "contributed": "누적 납입액", "distributed": "누적 분배액", "residual": "잔존가치"}
 _BASIS_KO = {"net_of_fees": "수수료 차감 후"}
 _SCALE_KO = {"1": "", "1000": " 천", "1000000": " 백만", "1000000000": " 십억"}
 
@@ -39,7 +40,9 @@ def validation_fields(row: dict) -> dict[str, str]:
     out |= {k: f"{row[c]}배" for k, c in (("disclosed", "disclosed_value"), ("computed", "computed_value"),
                                          ("difference", "difference")) if row.get(c) is not None}
     out |= {r: _amount(inputs[r]) for r in ROLES if r in inputs}
-    if needs_review(row):
+    if row.get("outcome") == "match" and row.get("unverified"):
+        out["reason"], out["action"] = "원문 근거 미확인", "근거를 찾지 못한 값을 원문에서 확인해 주세요."
+    elif needs_review(row):
         default = "공시값과 재계산값 불일치" if row.get("outcome") == "mismatch" else (
             OUTCOME_KO.get(row.get("outcome"), row.get("outcome") or "판정 없음"))
         out["reason"] = row.get("reason") or row.get("reason_code") or default
@@ -48,11 +51,14 @@ def validation_fields(row: dict) -> dict[str, str]:
 
 
 def validation_note(row: dict, with_reason: bool = True, with_source: bool = True) -> str:
-    """절 끝에 코드가 붙이는 표시: 확인 필요(사유) 또는 판정, 그리고 출처. 글에 이미 나온 사유·출처는 뺀다."""
-    if needs_review(row):
+    """절 끝에 코드가 붙이는 표시: 확인 필요(사유) 또는 판정, 근거 미확인, 출처. 글에 이미 나온 사유·출처는 뺀다.
+    확인 필요 = 판정이 보류·불일치, 근거 미확인 = 값의 원문을 찾지 못함. 서로 다른 문제라 따로 표시한다."""
+    if row.get("outcome") != "match":
         judged = f"[확인 필요: {validation_fields(row)['reason']}]" if with_reason else "[확인 필요]"
     else:
         judged = f"(판정 {OUTCOME_KO.get(row.get('outcome'), row.get('outcome'))})"
+    if missing := row.get("unverified"):
+        judged += f" [근거 미확인: {'·'.join(ROLE_KO.get(r, r) for r in missing)}]"
     if not with_source:
         return judged
     page = disclosed_page(row)

@@ -107,7 +107,15 @@ VALIDATIONS: dict[str, dict[str, Any]] = {
         _money("residual", "$70.0", "70000000", "704", "Net Asset Value", "703"),
         _multiple("1.25x", "1.25", "705"),
     ]) | {"as_of_date": "2025-12-31"},
+    # 판정은 일치지만 잔존가치의 원문을 찾을 수 없는 예 (파일 8) → 근거 미확인. 수치 불일치와는 다른 문제다
+    "17": _validation("17", "8", "match", None, None, "1.25", "1.25", "0.00", [
+        _money("contributed", "$100.0", "100000000", "801", "Total Capital Contributed", "803"),
+        _money("distributed", "$45.0", "45000000", "802", "Total Distributions", "803"),
+        _money("residual", "$80.0", "80000000", "804", "Net Asset Value", "803"),
+        _multiple("1.25x", "1.25", "805"),
+    ]),
 }
+_NO_SOURCE = {("8", "804")}   # 검증 결과에는 ID가 있지만 조회하면 나오지 않는 근거
 
 # 원문 근거 ((파일 ID, 근거 ID) → GET /documents/{file_id}/evidence/{id} 응답의 나머지 칸)
 EVIDENCE: dict[tuple[str, str], dict[str, Any]] = {}
@@ -117,6 +125,7 @@ for _v in VALIDATIONS.values():
             _raw = "USD in millions" if _ev["role"] == "UNIT" else _inp["raw_value"]
             EVIDENCE[(_v["file_id"], _ev["evidence_id"])] = {
                 "page": _ev["page"], "locator": _ev["locator"], "kind": "cell", "raw_text": _raw}
+EVIDENCE = {k: v for k, v in EVIDENCE.items() if k not in _NO_SOURCE}
 
 
 # ------------------------------------------------------------------ 툴 2개 (조회 전용)
