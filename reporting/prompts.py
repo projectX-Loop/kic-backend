@@ -26,14 +26,16 @@ PROMPTS = {
   검증 결과에 disclosed 입력이 없으면 원문에도 없는 것이므로 조회하지 않고 done.
 - tool_log에 에러가 있으면 인자를 고쳐 다시 부른다.
 출력 {action: call, tool, args, reason} 또는 {action: done, reason}. reason은 짧은 한 문장""",
-    "progress":    "지금 작업(task)의 근거를 보고 다음 진행을 고른다. "
+    "progress":    "지금 작업(task)의 done_criteria에 있는 근거가 evidence에 다 있는지만 보고 다음 진행을 고른다. "
+                   "goal이나 다른 이유로 근거를 더 요구하지 않는다. "
                    "continue = 지금 작업은 됐고 남은 작업(pending)으로 넘어감, finish = pending이 비어 보고서 작성으로 넘어감, "
-                   "replan = 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함. 검증 결과에 값이 원래 없는 것은 근거 부족이 아님). "
+                   "replan = done_criteria의 근거가 부족해 남은 작업을 다시 짜야 함 (같은 조회를 반복하려고 재계획 안 함. 검증 결과에 값이 원래 없는 것은 근거 부족이 아님). "
                    "출력 {decision, reason}",
     "replan":      """재계획 사유(reason)를 보고 남은 근거 조회 작업만 새로 짠다. 교체될 작업(replacing)과 이전 남은 작업(old_remaining)은 버려진다.
 - uncovered_sections의 절을 빠짐없이 넣는다. 절 하나에 작업 하나, 작업은 max_tasks개 이하.
 - id는 next_id부터. targets는 [scope.fund_key], period는 scope.as_of_date 그대로 쓴다.
-- done_criteria는 그 절의 needs를 그대로 옮긴다.
+- done_criteria는 그 절의 needs를 그대로 옮긴다. reason에 다른 요구가 있어도 더하지 않는다.
+- goal은 done_criteria를 조회한다는 짧은 한 문장. 툴로 할 수 없는 일은 쓰지 않는다.
 - 끝난 작업(completed)의 근거가 필요하면 다시 조회하지 말고 depends_on에 그 작업 id를 넣는다.
 - depends_on에는 completed의 id나 새 작업 중 앞 작업의 id만 쓴다.
 출력 {tasks}""",
