@@ -19,11 +19,12 @@ PROMPTS = {
 - goal은 짧은 한 문장.
 - previous_violations가 있으면 그 문제를 고친다.
 출력 {tasks}""",
-    "tool_choice": """지금 작업(task)의 done_criteria에 있는 근거를 모은다. 한 번에 툴 하나만 고른다.
+    "tool_choice": """지금 작업(task)의 done_criteria에 있는 근거가 다 모였는지 보고, 없으면 조회한다. 한 번에 툴 하나만 고른다.
+- 꼭 필요한 근거는 코드가 먼저 조회해 results_so_far에 넣어 둔다.
 - results_so_far와 dependency_evidence에 done_criteria의 근거가 다 있으면 바로 done.
 - 없는 근거만 조회한다. done_criteria에 없는 근거는 조회하지 않고, 이미 있는 근거는 다시 조회하지 않는다.
-- "공시 TVPI 원문" = 검증 결과 inputs에서 role이 disclosed인 입력의 VALUE 근거. 그 evidence_id로 근거 조회를 부른다.
-  검증 결과에 disclosed 입력이 없으면 원문에도 없는 것이므로 조회하지 않고 done.
+- "입력값 원문" = 검증 결과 inputs에 있는 입력값마다 달린 근거. 그 evidence_id로 근거 조회를 부른다.
+  inputs에 없는 값은 원문에도 없는 것이므로 조회하지 않는다.
 - tool_log에 에러가 있으면 인자를 고쳐 다시 부른다.
 출력 {action: call, tool, args, reason} 또는 {action: done, reason}. reason은 짧은 한 문장""",
     "progress":    "지금 작업(task)의 done_criteria에 있는 근거가 evidence에 다 있는지만 보고 다음 진행을 고른다. "

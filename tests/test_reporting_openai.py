@@ -84,7 +84,8 @@ def test_openai_run_completes(tmp_path, monkeypatch) -> None:
     assert run("normal", llm="openai") == "completed"
     [path] = tmp_path.glob("*_report.json")
     rec = json.loads(path.read_text(encoding="utf-8"))
-    assert rec["counters"] == {"llm_calls": 6, "tool_calls": 2}
+    assert rec["counters"] == {"llm_calls": 6, "tool_calls": 8}      # 코드 필수 조회 6번 + LLM이 고른 2번
+    assert [x["by"] for x in rec["lookups"]] == ["code"] * 6 + ["llm"] * 2
     assert "1.30배" in rec["report"]["performance"] and not rec["fallback"]
     assert {r["model"] for r in client.requests} == {"test-model"}
 

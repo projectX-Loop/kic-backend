@@ -43,6 +43,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
 }
 
+# 양식 절의 needs에 쓰는 근거 이름. 실행기가 이 근거는 LLM에 맡기지 않고 작업마다 먼저 조회한다 (nodes._required_lookups)
+NEED_VALIDATION, NEED_SOURCES = "검증 결과", "입력값 원문"
+
 # 판정 → 한글. 허용오차·반올림 정책 전까지 판정은 held라 대부분 검토 대기가 된다
 OUTCOME_KO = {"held": "보류", "match": "일치", "mismatch": "불일치"}
 

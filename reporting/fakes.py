@@ -14,7 +14,7 @@ from typing import Any
 from .config import MAX_TASKS
 from .errors import BadJSON
 from .fields import validation_fields
-from .tools import TOOL_SCHEMAS
+from .tools import NEED_SOURCES, NEED_VALIDATION, TOOL_SCHEMAS
 
 # ------------------------------------------------------------------ 양식 (첫 범위 1종)
 TEMPLATES: dict[str, dict[str, Any]] = {
@@ -23,9 +23,9 @@ TEMPLATES: dict[str, dict[str, Any]] = {
         "name": "TVPI 운용성과 보고",
         "sections": [
             {"id": "performance", "title": "TVPI 성과", "required": True,
-             "needs": ["검증 결과", "공시 TVPI 원문"],   # 이 절을 쓰는 데 필요한 근거 (작업 계획의 완료 기준이 된다)
+             "needs": [NEED_VALIDATION, NEED_SOURCES],   # 이 절을 쓰는 데 필요한 근거 (코드가 꼭 조회하고, 작업 계획의 완료 기준이 된다)
              "must_show": ["disclosed", "computed"]},   # 검증 결과에 있으면 꼭 보여야 할 값 (없으면 보고서 검사에서 걸린다)
-            {"id": "issues", "title": "검토 필요 항목", "required": True, "needs": ["검증 결과"]},
+            {"id": "issues", "title": "검토 필요 항목", "required": True, "needs": [NEED_VALIDATION]},
         ],
     }
 }

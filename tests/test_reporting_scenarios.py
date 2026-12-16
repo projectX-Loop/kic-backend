@@ -214,6 +214,33 @@ def test_fallback_keeps_evidence_shared_by_tasks(monkeypatch, tmp_path) -> None:
         assert {"file_id": "1", "validation_id": "10"} in rec["section_refs"][section]
 
 
+def _patch_llm(monkeypatch, purpose: str, reply: dict) -> None:
+    """목적 하나의 LLM 응답만 바꾼다. 나머지는 시나리오의 가짜 응답 그대로."""
+    real = nodes.call_json
+    monkeypatch.setattr(nodes, "call_json", lambda node, p, state, config, **kw: (
+        (reply, 1) if p == purpose else real(node, p, state, config, **kw)))
+
+
+def test_required_evidence_is_fetched_even_if_llm_calls_no_tool(monkeypatch, tmp_path) -> None:
+    _patch_llm(monkeypatch, "tool_choice", {"action": "done", "reason": "조회 안 함"})
+    rec = _record(tmp_path, "normal")
+    assert rec["status"] == "completed" and "재계산 1.30배" in rec["report"]["performance"]
+    first = [x for x in rec["lookups"] if x["task"] == 1]
+    assert {x["by"] for x in rec["lookups"]} == {"code"} and {x["status"] for x in first} == {"found"}
+    assert [i for x in first for i in x["result_ids"]] == ["vr_10", "ev_101", "ev_103", "ev_102", "ev_104", "ev_105"]
+
+
+def test_failed_required_lookup_is_recorded_and_marked_incomplete(monkeypatch, tmp_path) -> None:
+    def broken(**_):
+        raise TimeoutError("연결 끊김")
+
+    _patch_llm(monkeypatch, "tool_choice", {"action": "done", "reason": "조회 안 함"})
+    monkeypatch.setitem(nodes.TOOLS, "근거 조회", broken)
+    rec = _record(tmp_path, "normal")
+    assert rec["status"] == "partial" and "[미완] 작업1" in rec["report"]["incomplete"]
+    assert [x["status"] for x in rec["lookups"] if x["tool"] == "근거 조회"] == ["error"] * 5
+
+
 def test_incomplete_notice_has_no_llm_text(monkeypatch, tmp_path) -> None:
     """미완 안내는 보고서 검사를 거치지 않으므로 LLM이 쓴 목표·이유가 보고서에 실리면 안 된다."""
     real = nodes.call_json

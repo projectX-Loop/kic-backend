@@ -22,7 +22,7 @@ from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS
 from .context import with_deps
 from .fakes import TEMPLATES, TOOLS
 from .fields import disclosed_page, validation_fields, validation_note
-from .tools import TOOL_SCHEMAS, needs_review
+from .tools import NEED_SOURCES, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
 
@@ -68,7 +68,7 @@ def start(state: dict, config: RunnableConfig) -> dict:
                     data={"request": state["request"], "scenario": scenario})
     return {"status": "running", "notice": None, "stop_reason": None, "aborted": False, "plan_source": None,
             "scope": None, "plan": [], "plan_check": None, "plan_retry": 0,
-            "replan_count": 0, "current_task": None, "evidence": {}, "progress": None, "draft": None,
+            "replan_count": 0, "current_task": None, "evidence": {}, "lookups": [], "progress": None, "draft": None,
             "rewrite_count": 0, "check": None, "review_queue": [], "review": None, "review_error": None,
             "counters": {"llm_calls": 0, "tool_calls": 0}}
 
@@ -179,7 +179,42 @@ def plan_checker(state: dict, config: RunnableConfig) -> dict:
             "notice": "계획 검사 실패: " + "; ".join(v)}
 
 
-# =================================================================== 5. 실행기 (LLM 툴 선택 + 툴 호출 루프)
+# =================================================================== 5. 실행기 (코드 필수 조회 + LLM 툴 선택 루프)
+def _lookup(state: dict, task_id: int, by: str, name: str, args: dict, evidence: dict, lookups: list[dict]) -> dict:
+    """툴 하나를 불러 근거(evidence)와 조회 기록(lookups)에 넣는다. 빈 결과와 에러도 기록에 남긴다."""
+    # 검증 ID·파일 ID는 LLM이 아니라 코드가 범위 값으로 넣는다 (LLM이 같은 이름을 줘도 범위 값이 이긴다)
+    call_args = {**args, **{k: state["scope"][k] for k in TOOL_SCHEMAS[name].get("scope_args", [])}}
+    entry = {"task": task_id, "by": by, "tool": name, "args": call_args, "status": "error", "result_ids": []}
+    lookups.append(entry)
+    who = "필수 조회" if by == "code" else "LLM 선택"
+    t0 = time.perf_counter()
+    try:
+        rows = TOOLS[name](**call_args)
+    except Exception as e:                           # 툴 에러로 실행이 죽지 않게
+        entry["error"] = f"{type(e).__name__}: {e}"
+        _log(state).log("executor", "tool_call", "fail", f"[{who}] {name} 에러: {entry['error']}", dict(entry))
+        return entry
+    ms = int((time.perf_counter() - t0) * 1000)
+    for r in rows:
+        # 같은 근거를 여러 작업이 조회할 수 있다. 덮어쓰지 않고 조회한 작업을 모두 남긴다
+        owners = evidence.get(r["id"], {}).get("tasks", [])
+        evidence[r["id"]] = {**r, "tool": name, "tasks": sorted({*owners, task_id})}
+    entry.update(status="found" if rows else "empty", result_ids=[r["id"] for r in rows])
+    _log(state).log("executor", "tool_call", summary=f"[{who}] {name}({args}) → {len(rows)}건", data=dict(entry), duration_ms=ms)
+    return entry
+
+
+def _required_lookups(state: dict, task: dict, evidence: dict, lookups: list[dict]) -> list[dict]:
+    """작업이 맡은 절에 꼭 필요한 근거(양식의 needs)를 코드가 조회한다. LLM이 빼먹을 수 없다."""
+    done = [_lookup(state, task["id"], "code", "검증 결과 조회", {}, evidence, lookups)]
+    needs = {n for s in state["template"]["sections"] if s["id"] in task["sections"] for n in s["needs"]}
+    if NEED_SOURCES in needs:
+        ids = {ev["evidence_id"]: None for ref in done[0]["result_ids"]          # 순서를 지키며 중복만 뺀다
+               for inp in evidence[ref]["inputs"] for ev in inp["evidence"]}
+        done += [_lookup(state, task["id"], "code", "근거 조회", {"evidence_id": i}, evidence, lookups) for i in ids]
+    return done
+
+
 @logged_node("executor")
 def executor(state: dict, config: RunnableConfig) -> dict:
     log = _log(state)
@@ -192,13 +227,14 @@ def executor(state: dict, config: RunnableConfig) -> dict:
     task = state["plan"][idx]
     log.log("executor", "check", summary=f"작업{task['id']} 시작: {task['goal']}", data={"task": task})
 
-    # 툴 루프: LLM이 툴 하나를 고름 → 코드가 실행 → 결과를 보고 다음 툴 … → 툴을 안 고르면(done) 끝
+    # 필수 조회는 코드가 먼저 한다. 그다음 툴 루프: LLM이 툴 하나를 고름 → 코드가 실행 → 결과를 보고 다음 툴 … → 툴을 안 고르면(done) 끝
     plan = [dict(t) for t in state["plan"]]
     plan[idx]["status"] = "in_progress"
-    scope = state["scope"]
-    evidence = dict(state["evidence"])
+    evidence, lookups = dict(state["evidence"]), list(state["lookups"])
+    required = _required_lookups(state, task, evidence, lookups)
     tool_log: list[dict] = []        # 이 작업에서 부른 툴과 결과·에러 (다음 판단 때 LLM에 보여 줌, State엔 안 남김)
-    used, llm, limited = 0, 0, []
+    used, llm = 0, 0
+    limited = [f"{r['tool']} 툴 에러로 근거 일부 없음" for r in required if r["status"] == "error"]
     # 툴 최대 N번 + 마지막에 "끝"을 듣는 1번 = LLM 최대 N+1번. 안에서 무엇이 바뀌어도 이 횟수에서 반드시 멈춘다
     for _ in range(MAX_TOOL_CALLS_PER_TASK + 1):
         # LLM은 지금까지 모은 근거·툴 기록·쓴 호출 수를 보고 판단한다
@@ -208,7 +244,8 @@ def executor(state: dict, config: RunnableConfig) -> dict:
             step, n = call_json("executor", "tool_choice", now, config, required=("action",))
         except LLMFailed as e:       # 형식 오류 소진·예산 소진: 여기까지 모은 근거는 살려서 마무리로
             upd = _fail_during(state, "executor", str(e), plan=plan)
-            return {**upd, "evidence": evidence, "counters": _bump(state, llm_calls=llm + e.attempts, tool_calls=used)}
+            return {**upd, "evidence": evidence, "lookups": lookups,
+                    "counters": _bump(state, llm_calls=llm + e.attempts, tool_calls=len(required) + used)}
         llm += n
         if step["action"] != "call":                 # done (또는 알 수 없는 값) → 이 작업의 툴 호출 끝
             log.log("executor", "check", summary=f"작업{task['id']} 툴 호출 끝 ({used}회): {step.get('reason', '')}")
@@ -219,37 +256,24 @@ def executor(state: dict, config: RunnableConfig) -> dict:
             break
         used += 1
         name, args = step.get("tool"), step.get("args") or {}
-        tool = TOOLS.get(name) if isinstance(name, str) else None
-        if tool is None or not isinstance(args, dict):  # LLM이 이상한 툴 이름·인자를 줘도 죽지 않게 → 에러로 보여 줌
-            err = "없는 툴" if tool is None else "args는 {이름: 값} 형태여야 함"
+        known = isinstance(name, str) and name in TOOLS
+        if not known or not isinstance(args, dict):  # LLM이 이상한 툴 이름·인자를 줘도 죽지 않게 → 에러로 보여 줌
+            err = "없는 툴" if not known else "args는 {이름: 값} 형태여야 함"
             log.log("executor", "tool_call", "fail", f"{err}: '{name}'", {"tool": name, "args": args})
             tool_log.append({"tool": name, "args": args, "error": err})
             continue
-        # 검증 ID·파일 ID는 LLM이 아니라 코드가 범위 값으로 넣는다 (LLM이 같은 이름을 줘도 범위 값이 이긴다)
-        call_args = {**args, **{k: scope[k] for k in TOOL_SCHEMAS[name].get("scope_args", [])}}
-        t0 = time.perf_counter()
-        try:
-            rows = tool(**call_args)
-        except Exception as e:                       # 툴 에러로 실행이 죽지 않게. 에러는 다음 판단 때 LLM에 보여 준다
-            log.log("executor", "tool_call", "fail", f"{name} 에러: {type(e).__name__}: {e}",
-                    {"tool": name, "args": call_args, "error": str(e)})
-            tool_log.append({"tool": name, "args": args, "error": f"{type(e).__name__}: {e}"})
+        res = _lookup(state, task["id"], "llm", name, args, evidence, lookups)
+        if res["status"] == "error":                 # 에러는 다음 판단 때 LLM에 보여 준다
+            tool_log.append({"tool": name, "args": args, "error": res["error"]})
             limited.append(f"{name} 툴 에러로 근거 일부 없음")
-            continue
-        ms = int((time.perf_counter() - t0) * 1000)
-        for r in rows:
-            # 같은 근거를 여러 작업이 조회할 수 있다. 덮어쓰지 않고 조회한 작업을 모두 남긴다
-            owners = evidence.get(r["id"], {}).get("tasks", [])
-            evidence[r["id"]] = {**r, "tool": name, "tasks": sorted({*owners, task["id"]})}
-        tool_log.append({"tool": name, "args": args, "result_ids": [r["id"] for r in rows]})
-        log.log("executor", "tool_call", summary=f"{name}({args}) → {len(rows)}건",
-                data={"tool": name, "args": call_args, "returned": len(rows), "result_ids": [r["id"] for r in rows]}, duration_ms=ms)
+        else:
+            tool_log.append({"tool": name, "args": args, "result_ids": res["result_ids"]})
 
     # 끝났다고 바로 completed로 두지 않는다. 진행 판단이 확정한다 (재계획이면 이 작업도 교체 대상).
     if limited:
-        plan[idx]["limited"] = ", ".join(limited)
-    return {"plan": plan, "current_task": idx, "evidence": evidence,
-            "counters": _bump(state, llm_calls=llm, tool_calls=used)}
+        plan[idx]["limited"] = ", ".join(dict.fromkeys(limited))
+    return {"plan": plan, "current_task": idx, "evidence": evidence, "lookups": lookups,
+            "counters": _bump(state, llm_calls=llm, tool_calls=len(required) + used)}
 
 
 # =================================================================== 6. 진행 판단 (LLM 판단 + 코드 한도)
@@ -540,7 +564,7 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용 (검증 인용·직접 인용, DB section_reference로)
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
         "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
-        "review": state.get("review"), "plan": state["plan"], "counters": state["counters"],
+        "review": state.get("review"), "plan": state["plan"], "lookups": state["lookups"], "counters": state["counters"],
     }
     path = LOG_DIR / f"{state['run_id']}_report.json"
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
