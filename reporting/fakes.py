@@ -235,4 +235,9 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
             issues += f" 사유: {{{vr}.reason}}. {{{vr}.action}}"
         return {"sections": {"performance": perf, "issues": issues}}
 
+    if purpose == "followup":
+        vr = next(k for k, e in state["evidence"].items() if "calculation_status" in e)
+        return {"in_scope": True, "topics": ["calculation"],
+                "answer": f"{{{vr}.fund}}의 {{{vr}.as_of}} 기준 계산 입력과 원문 위치입니다."}
+
     raise ValueError(f"unknown purpose: {purpose}")

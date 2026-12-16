@@ -57,6 +57,9 @@ def output_schema(purpose: str, state: dict) -> dict[str, Any]:
         return _obj({"decision": {"type": "string", "enum": ["continue", "replan", "finish"]}, "reason": _STR})
     if purpose == "compose":
         return _obj({"sections": _obj({s: _STR for s in sections})})
+    if purpose == "followup":
+        return _obj({"in_scope": {"type": "boolean"}, "answer": _STR,
+                     "topics": _arr({"type": "string", "enum": ["values", "calculation", "steps", "lookups"]})})
     raise ValueError(f"unknown purpose: {purpose}")
 
 

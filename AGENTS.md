@@ -25,7 +25,7 @@
 - 합성 TVPI 입력과 기대값 예시는 `samples/synthetic_tvpi.json`에 둔다.
 - 문서 API는 `app/routers/documents.py`, Psycopg 연결과 저장소는 `db/connection.py`, `app/repositories/documents.py`에 둔다. DB 통합 테스트는 `tests/test_documents.py`다.
 - PostgreSQL 16의 1단계 실행 SQL은 `db/001_documents.sql`이다. 설치 명령은 [README의 문서 스키마 적용](README.md#문서-스키마-적용), 단계별 합성 SQL 검증 명령은 [API 명세의 스키마 적용](docs/api-draft.md#스키마-적용)에 둔다.
-- 보고서 작성 에이전트는 `reporting/`이다. LangGraph는 `uv sync --locked --extra reporting`으로 설치한다. 합성 데이터·가짜 LLM 시나리오는 `uv run --locked --extra reporting python -m reporting.run --all`로 실행하고, 로그는 실행 위치의 `logs/`(`REPORTING_LOG_DIR`로 변경)에 남는다. 보고서 값의 계산·원문 위치와 작업 단계는 실행마다 `*_trace.md`에서 확인한다.
+- 보고서 작성 에이전트는 `reporting/`이다. LangGraph는 `uv sync --locked --extra reporting`으로 설치한다. 합성 데이터·가짜 LLM 시나리오는 `uv run --locked --extra reporting python -m reporting.run --all`로 실행하고, 로그는 실행 위치의 `logs/`(`REPORTING_LOG_DIR`로 변경)에 남는다. 보고서 값의 계산·원문 위치와 작업 단계는 실행마다 `*_trace.md`에서 확인한다. 만든 보고서에 대한 질문은 `uv run --locked --extra reporting python -m reporting.followup <run_id> "<질문>"`으로 실행한다.
 - 보고서 에이전트를 실제 LLM으로 실행하려면 `.env.example`을 `.env`로 복사해 값을 채우고 `uv run --locked --extra reporting --env-file .env python -m reporting.run --llm openai`를 사용한다. 기본값은 가짜 LLM이며 테스트는 실제 모델을 호출하지 않는다.
 - 보고서 시나리오 테스트는 `tests/test_reporting_scenarios.py`, 실제 LLM 연결부 테스트는 `tests/test_reporting_openai.py`다. 개별 실행은 `uv run --locked --extra reporting pytest tests/test_reporting_scenarios.py`를 사용한다. `reporting` extra가 없으면 건너뛴다.
 

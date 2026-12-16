@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 from .config import MAX_TASKS, MAX_TOOL_CALLS_PER_TASK
-from .fields import FIELD_NAMES, validation_fields
+from .fields import FIELD_NAMES, ROLE_KO, validation_fields
 from .tools import TOOL_GUIDE, needs_review   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
 
 # 보고서 작성에 보내는 근거 칸: 무엇에 대한 근거인지만, 값·상세(숫자 포함)는 뺀다
@@ -139,12 +139,30 @@ def build_composer_context(state: dict) -> dict[str, Any]:
             "previous_violations": (state.get("check") or {}).get("violations", [])}
 
 
+def build_followup_context(state: dict) -> dict[str, Any]:
+    """후속 요청: 질문, 이 보고서의 범위, 이름표로 쓸 수 있는 값의 이름, 확인 사유, 작업 단계와 조회 순서 (금융 수치 없음).
+
+    사유·순서를 주는 이유: 모르면 LLM이 사유가 없다고 하거나 순서를 지어낸다.
+    """
+    rows = list(state["evidence"].values())
+    return {"question": state["question"],
+            "report": {"fund_key": state["scope"]["fund_key"], "as_of_date": state["scope"]["as_of_date"],
+                       "metrics": sorted({e["rule_code"] for e in rows if "rule_code" in e})},
+            "evidence_refs": [{k: e[k] for k in _REF_FIELDS if k in e} | _field_names(e) for e in rows],
+            "review_reasons": [{"id": e["id"], "reason": validation_fields(e)["reason"],
+                                "source_not_found": [ROLE_KO.get(r, r) for r in e.get("unverified", [])]} for e in rows if needs_review(e)],
+            "steps": [{k: t[k] for k in ("id", "sections", "depends_on", "status")} for t in state["plan"]],
+            "lookups_in_order": [{k: x[k] for k in ("task", "by", "tool", "status", "result_ids")} for x in state["lookups"]],
+            "previous_violations": (state.get("check") or {}).get("violations", [])}
+
+
 BUILDERS = {
     "plan": build_planner_context,
     "tool_choice": build_executor_context,
     "progress": build_progress_context,
     "replan": build_replanner_context,
     "compose": build_composer_context,
+    "followup": build_followup_context,
 }
 
 
