@@ -319,3 +319,9 @@ def test_original_and_correction_do_not_mix(tmp_path) -> None:
         assert {r["file_id"] for r in refs} == {file_id}
         assert [(i["validation_id"], i["file_id"]) for i in rec["review_items"]] == [
             (rec["request"]["validation_id"], file_id)]
+
+
+def test_runs_in_the_same_second_keep_separate_records(tmp_path) -> None:
+    for _ in range(3):
+        run("normal")
+    assert len(list(tmp_path.glob("*_report.json"))) == len(list(tmp_path.glob("*_trace.md"))) == 3

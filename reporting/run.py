@@ -82,7 +82,7 @@ def _ask(payload: dict) -> dict:
 def run(name: str, ask: bool = False, llm: str = "fake", data: str | None = None, validation_id: str | None = None) -> str:
     """시나리오 하나를 실행한다. data·validation_id를 주면 합성 데이터 대신 JSON 파일의 그 검증 결과로 쓴다."""
     sc = SCENARIOS[name] | ({"validation_id": validation_id} if data else {})
-    run_id = f"{datetime.now():%m%d-%H%M%S}-{name}"
+    run_id = f"{datetime.now():%m%d-%H%M%S}-{name}-{uuid.uuid4().hex[:6]}"   # 같은 초에 여러 번 실행해도 기록이 덮어써지지 않게
     print(f"\n===== {name}  (run_id={run_id}) =====")
     app = build_graph()
     cfg = {"configurable": {"thread_id": run_id, "scenario": name, "llm": llm, "data": data}}
