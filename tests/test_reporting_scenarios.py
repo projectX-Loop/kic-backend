@@ -236,7 +236,7 @@ def test_failed_required_lookup_is_recorded_and_marked_incomplete(monkeypatch, t
         raise TimeoutError("연결 끊김")
 
     _patch_llm(monkeypatch, "tool_choice", {"action": "done", "reason": "조회 안 함"})
-    monkeypatch.setitem(nodes.TOOLS, "근거 조회", broken)
+    monkeypatch.setitem(TOOLS, "근거 조회", broken)
     rec = _record(tmp_path, "normal")
     assert rec["status"] == "partial" and "[미완] 작업1" in rec["report"]["incomplete"]
     assert [x["status"] for x in rec["lookups"] if x["tool"] == "근거 조회"] == ["error"] * 5

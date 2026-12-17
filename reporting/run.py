@@ -4,6 +4,7 @@
   python -m reporting.run --scenario reject   # 시나리오 하나
   python -m reporting.run --all               # 전부
   python -m reporting.run --llm openai        # 실제 LLM으로 (키·모델은 환경 변수, 시나리오의 가짜 응답은 안 씀)
+  python -m reporting.run --data 입력.json --validation-id 10   # 합성 데이터 대신 JSON 파일로
   python -m reporting.run --ask               # 담당자 확인을 직접 입력 (approve / reject 사유)
 
 로그: logs/{run_id}.jsonl, 최종 기록: logs/{run_id}_report.json, 추적 기록: logs/{run_id}_trace.md (실행한 위치 기준, REPORTING_LOG_DIR로 변경)
@@ -20,6 +21,7 @@ from .fakes import TEMPLATES
 from .fields import ROLE_KO
 from .graph import build_graph
 from .runlog import get_logger
+from .source import SourceError, load_json
 from .tools import OUTCOME_KO
 
 APPROVE = {"action": "approve", "reason": "", "reviewer": "담당자"}
@@ -77,12 +79,13 @@ def _ask(payload: dict) -> dict:
     return {"action": ans, "reason": "", "reviewer": "사용자"}
 
 
-def run(name: str, ask: bool = False, llm: str = "fake") -> str:
-    sc = SCENARIOS[name]
+def run(name: str, ask: bool = False, llm: str = "fake", data: str | None = None, validation_id: str | None = None) -> str:
+    """시나리오 하나를 실행한다. data·validation_id를 주면 합성 데이터 대신 JSON 파일의 그 검증 결과로 쓴다."""
+    sc = SCENARIOS[name] | ({"validation_id": validation_id} if data else {})
     run_id = f"{datetime.now():%m%d-%H%M%S}-{name}"
     print(f"\n===== {name}  (run_id={run_id}) =====")
     app = build_graph()
-    cfg = {"configurable": {"thread_id": run_id, "scenario": name, "llm": llm}}
+    cfg = {"configurable": {"thread_id": run_id, "scenario": name, "llm": llm, "data": data}}
     if "max_llm_calls" in sc:
         cfg["configurable"]["max_llm_calls"] = sc["max_llm_calls"]
     init = {"run_id": run_id, "request": {"request_id": str(uuid.uuid4()), "template_code": sc["template_code"],
@@ -103,11 +106,20 @@ def main() -> None:
     p.add_argument("--all", action="store_true")
     p.add_argument("--ask", action="store_true")
     p.add_argument("--llm", default="fake", choices=["fake", "openai"])
+    p.add_argument("--data", help="공통 입력 JSON 경로 (모양은 source.py)")
+    p.add_argument("--validation-id", help="--data 파일에서 쓸 검증 결과 ID")
     a = p.parse_args()
+    if bool(a.data) != bool(a.validation_id) or (a.data and a.all):
+        p.error("--data와 --validation-id는 함께 쓰고, --all과는 같이 쓸 수 없음")
+    if a.data:
+        try:
+            load_json(a.data)                    # 모양이 틀리면 실행 전에 알린다
+        except SourceError as e:
+            p.error(str(e))
     if a.all and a.llm != "fake":
         p.error("--all은 가짜 LLM 갈림길 확인용 (실제 LLM은 --scenario로 하나씩)")
     names = list(SCENARIOS) if a.all else [a.scenario]
-    results = {n: run(n, a.ask, a.llm) for n in names}
+    results = {n: run(n, a.ask, a.llm, a.data, a.validation_id) for n in names}
     print("\n===== 결과 =====")
     for n, s in results.items():
         print(f"  {n:<13} {s}")

@@ -7,6 +7,7 @@ pytest.importorskip("langgraph")
 
 from reporting import followup, nodes, runlog  # noqa: E402
 from reporting.context import build_followup_context  # noqa: E402
+from reporting.fakes import TOOLS  # noqa: E402
 from reporting.followup import follow_up  # noqa: E402
 from reporting.llm import LLMFailed  # noqa: E402
 from reporting.run import run  # noqa: E402
@@ -44,8 +45,8 @@ def _answer(text: str, in_scope: bool = True) -> dict:
 
 def test_keeps_report_scope_and_judgment_without_new_lookup(monkeypatch, tmp_path) -> None:
     run_id = _report(tmp_path, "correction")
-    for name in nodes.TOOLS:       # 다시 조회하면 바로 실패하게
-        monkeypatch.setitem(nodes.TOOLS, name, None)
+    for name in list(TOOLS):       # 다시 조회하면 바로 실패하게
+        monkeypatch.setitem(TOOLS, name, None)
     res = follow_up(run_id, QUESTION)
     assert (res["kept"]["fund_key"], res["kept"]["as_of_date"], res["kept"]["file_id"]) == ("Synthetic Fund", "2026-03-31", "2")
     assert res["kept"]["outcomes"] == ["held"] and res["new_lookups"] == []

@@ -30,7 +30,8 @@ def _amount(inp: dict) -> str:
     """원문 금액 표기 + 단위. 예: $100.0(USD 백만). 모르는 배율은 숫자 그대로 보여 준다."""
     scale = inp.get("scale")
     unit = f"{inp.get('currency') or ''}{_SCALE_KO.get(scale, f' ×{scale}') if scale else ''}".strip()
-    return inp["raw_value"] + (f"({unit})" if unit else "")
+    gap = " " if inp["raw_value"].endswith(")") else ""     # 회계식 음수 (3.3)과 단위 괄호가 붙지 않게
+    return inp["raw_value"] + (f"{gap}({unit})" if unit else "")
 
 
 def validation_fields(row: dict) -> dict[str, str]:

@@ -27,13 +27,18 @@ def _source(file_id: str, ev: dict, evidence: dict) -> dict:
             "locator": ev["locator"], "raw_text": row and row["raw_text"]}
 
 
+def _number(value: str) -> str:
+    n = f"{Decimal(value):,f}"
+    return f"({n})" if n.startswith("-") else n      # 산식 안에서 음수가 "+ -3"처럼 보이지 않게
+
+
 def _metric(row: dict, evidence: dict) -> dict:
     """검증 결과 하나: 판정 + 공시값·재계산값 + 산식 + 입력값과 원문."""
     values = {i["role"]: i["value"] for i in row["inputs"] if i.get("value") is not None}
     text, slots = _FORMULAS.get(row["rule_code"], (None, None))
     numbers = None
     if slots and row.get("computed_value") is not None and set(ROLES) <= values.keys():
-        numbers = slots.format(**{r: f"{Decimal(values[r]):,f}" for r in ROLES}) + f" = {row['computed_value']}"
+        numbers = slots.format(**{r: _number(values[r]) for r in ROLES}) + f" = {row['computed_value']}"
     return {"id": row["id"], **{k: row.get(k) for k in (
                 "validation_id", "file_id", "fund_key", "expected_as_of_date", "as_of_date", "basis", "rule_code", "rule_version",
                 "calculation_status", "outcome", "reason_code", "disclosed_value", "computed_value", "difference")},
@@ -110,7 +115,7 @@ def metrics_markdown(record: dict) -> list[str]:
     for m in record["trace"]["metrics"]:
         judged = OUTCOME_KO.get(m["outcome"], m["outcome"] or "판정 없음")
         out += [f"### {m['rule_code']} · 검증 {m['validation_id']}", "",
-                f"- 대상: {m['fund_key']} · 문서 기준일 {m['as_of_date']} (요청 {m['expected_as_of_date']}) · 산출 기준 {m['basis']} · 파일 {m['file_id']}",
+                f"- 대상: {m['fund_key']} · 문서 기준일 {m['as_of_date']} (요청 {m['expected_as_of_date']}) · 산출 기준 {m['basis'] or '확인 안 됨'} · 파일 {m['file_id']}",
                 f"- 판정: **{judged}**" + (f" ({m['reason']})" if m["reason"] else ""),
                 f"- 공시값 {_cell(m['disclosed_value'])} · 재계산값 {_cell(m['computed_value'])} · 차이 {_cell(m['difference'])}",
                 f"- 산식: {m['formula'] or '-'} (규칙 {m['rule_code']} v{m['rule_version']})",

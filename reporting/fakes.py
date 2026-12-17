@@ -145,10 +145,10 @@ TOOLS = {name: globals()[s["fn"]] for name, s in TOOL_SCHEMAS.items()}
 
 
 # ------------------------------------------------------------------ 가짜 LLM
-def _value_evidence(vid: str, role: str) -> str | None:
-    """검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자). 없는 입력값이면 None."""
-    inp = next((i for i in VALIDATIONS[vid]["inputs"] if i["role"] == role), None)
-    return inp and next(e["evidence_id"] for e in inp["evidence"] if e["role"] == "VALUE")
+def _value_evidence(state: dict, role: str) -> str | None:
+    """조회한 검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자). 없으면 None."""
+    row = state.get("evidence", {}).get(f"vr_{state['scope']['validation_id']}", {"inputs": []})
+    return next((e["evidence_id"] for i in row["inputs"] if i["role"] == role for e in i["evidence"] if e["role"] == "VALUE"), None)
 
 
 def _tasks(fund: str, as_of: str) -> list[dict]:
@@ -185,7 +185,7 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
     if purpose == "tool_choice":  # 실행기 툴 루프: 정해 둔 순서에서 이번 차례 툴 하나, 다 불렀으면 done
         task = state["plan"][state["current_task"]]
         if "performance" in task["sections"]:
-            ids = [_value_evidence(vid, role) for role in ("disclosed", "contributed")]
+            ids = [_value_evidence(state, role) for role in ("disclosed", "contributed")]
             calls = [("검증 결과 조회", {}), *(("근거 조회", {"evidence_id": i}) for i in ids if i)]
             if scenario == "tool_error":           # 인자 이름을 틀리게 줘서 툴이 에러를 내게 만든다
                 calls.insert(1, ("근거 조회", {"evidenc_id": "x"}))
@@ -224,10 +224,10 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
             perf = f"{fund} TVPI는 1.30배입니다."
         elif have:
             values = [f"{ko} {{{vr}.{name}}}" for name, ko in (("disclosed", "공시"), ("computed", "재계산")) if name in have]
-            perf = f"{{{vr}.fund}}의 {{{vr}.as_of}} 기준 TVPI는 {', '.join(values)}입니다."
+            perf = f"{{{vr}.fund}}의 {{{vr}.as_of}} 기준 TVPI는 {', '.join(values) + '입니다' if values else '확인되지 않았습니다'}."
         else:
             perf = f"{fund}의 TVPI 검증 결과는 {{{vr}}}입니다."   # 근거를 못 모은 경우 → 모르는 이름표로 검사에 걸린다
-        ev = f"ev_{_value_evidence(vid, 'disclosed')}"
+        ev = f"ev_{_value_evidence(state, 'disclosed')}"
         if not raw_number and ev in state.get("evidence", {}):   # 원문 표기를 옮기면 직접 인용
             perf += f" 공시 원문 표기: {{{ev}}}"
         issues = "검토 필요 항목은 {n_review}건입니다."

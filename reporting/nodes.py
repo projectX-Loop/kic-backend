@@ -20,11 +20,12 @@ from langgraph.types import interrupt
 from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS_PER_TASK,
                     PLAN_RETRY, REPORT_REWRITE)
 from .context import with_deps
-from .fakes import SYNTHETIC, TEMPLATES, TOOLS
+from .fakes import TEMPLATES
 from .fields import disclosed_page, validation_fields, validation_note
 from .tools import NEED_SOURCES, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json, llm_setting
 from .runlog import get_logger, logged_node
+from .source import source_for
 from .trace import build_trace, to_markdown
 
 TAG = re.compile(r"\{([A-Za-z0-9_]+)(?:\.([a-z_]+))?\}") # 이름표 {참조ID} 또는 검증 결과의 값 하나 {참조ID.이름} (이름은 fields.py)
@@ -99,7 +100,7 @@ def understand(state: dict, config: RunnableConfig) -> dict:
         log.log("understand", "check", "fail", f"지원하지 않는 양식 '{req['template_code']}' → 작성 보류")
         return {"notice": f"지원하지 않는 양식: {req['template_code']}"}
     try:
-        rows = TOOLS["검증 결과 조회"](validation_id=req["validation_id"])
+        rows = source_for(config).tools["검증 결과 조회"](validation_id=req["validation_id"])
     except Exception as e:                       # 조회 실패는 실행 전 실패 → 작성 보류로 마무리
         log.log("understand", "check", "fail", f"검증 결과 조회 실패: {type(e).__name__}: {e}")
         return {"notice": f"검증 결과 조회 실패: {type(e).__name__}"}
@@ -181,7 +182,7 @@ def plan_checker(state: dict, config: RunnableConfig) -> dict:
 
 
 # =================================================================== 5. 실행기 (코드 필수 조회 + LLM 툴 선택 루프)
-def _lookup(state: dict, task_id: int, by: str, name: str, args: dict, evidence: dict, lookups: list[dict]) -> dict:
+def _lookup(state: dict, tools: dict, task_id: int, by: str, name: str, args: dict, evidence: dict, lookups: list[dict]) -> dict:
     """툴 하나를 불러 근거(evidence)와 조회 기록(lookups)에 넣는다. 빈 결과와 에러도 기록에 남긴다."""
     # 검증 ID·파일 ID는 LLM이 아니라 코드가 범위 값으로 넣는다 (LLM이 같은 이름을 줘도 범위 값이 이긴다)
     call_args = {**args, **{k: state["scope"][k] for k in TOOL_SCHEMAS[name].get("scope_args", [])}}
@@ -190,7 +191,7 @@ def _lookup(state: dict, task_id: int, by: str, name: str, args: dict, evidence:
     who = "필수 조회" if by == "code" else "LLM 선택"
     t0 = time.perf_counter()
     try:
-        rows = TOOLS[name](**call_args)
+        rows = tools[name](**call_args)
     except Exception as e:                           # 툴 에러로 실행이 죽지 않게
         entry["error"] = f"{type(e).__name__}: {e}"
         _log(state).log("executor", "tool_call", "fail", f"[{who}] {name} 에러: {entry['error']}", dict(entry))
@@ -205,14 +206,14 @@ def _lookup(state: dict, task_id: int, by: str, name: str, args: dict, evidence:
     return entry
 
 
-def _required_lookups(state: dict, task: dict, evidence: dict, lookups: list[dict]) -> list[dict]:
+def _required_lookups(state: dict, tools: dict, task: dict, evidence: dict, lookups: list[dict]) -> list[dict]:
     """작업이 맡은 절에 꼭 필요한 근거(양식의 needs)를 코드가 조회한다. LLM이 빼먹을 수 없다."""
-    done = [_lookup(state, task["id"], "code", "검증 결과 조회", {}, evidence, lookups)]
+    done = [_lookup(state, tools, task["id"], "code", "검증 결과 조회", {}, evidence, lookups)]
     needs = {n for s in state["template"]["sections"] if s["id"] in task["sections"] for n in s["needs"]}
     if NEED_SOURCES in needs:
         ids = {ev["evidence_id"]: None for ref in done[0]["result_ids"]          # 순서를 지키며 중복만 뺀다
                for inp in evidence[ref]["inputs"] for ev in inp["evidence"]}
-        done += [_lookup(state, task["id"], "code", "근거 조회", {"evidence_id": i}, evidence, lookups) for i in ids]
+        done += [_lookup(state, tools, task["id"], "code", "근거 조회", {"evidence_id": i}, evidence, lookups) for i in ids]
         _mark_unverified(evidence)
     return done
 
@@ -243,7 +244,8 @@ def executor(state: dict, config: RunnableConfig) -> dict:
     plan = [dict(t) for t in state["plan"]]
     plan[idx]["status"] = "in_progress"
     evidence, lookups = dict(state["evidence"]), list(state["lookups"])
-    required = _required_lookups(state, task, evidence, lookups)
+    tools = source_for(config).tools
+    required = _required_lookups(state, tools, task, evidence, lookups)
     tool_log: list[dict] = []        # 이 작업에서 부른 툴과 결과·에러 (다음 판단 때 LLM에 보여 줌, State엔 안 남김)
     used, llm = 0, 0
     limited = [f"{r['tool']} 툴 에러로 근거 일부 없음" for r in required if r["status"] == "error"]
@@ -268,13 +270,13 @@ def executor(state: dict, config: RunnableConfig) -> dict:
             break
         used += 1
         name, args = step.get("tool"), step.get("args") or {}
-        known = isinstance(name, str) and name in TOOLS
+        known = isinstance(name, str) and name in tools
         if not known or not isinstance(args, dict):  # LLM이 이상한 툴 이름·인자를 줘도 죽지 않게 → 에러로 보여 줌
             err = "없는 툴" if not known else "args는 {이름: 값} 형태여야 함"
             log.log("executor", "tool_call", "fail", f"{err}: '{name}'", {"tool": name, "args": args})
             tool_log.append({"tool": name, "args": args, "error": err})
             continue
-        res = _lookup(state, task["id"], "llm", name, args, evidence, lookups)
+        res = _lookup(state, tools, task["id"], "llm", name, args, evidence, lookups)
         if res["status"] == "error":                 # 에러는 다음 판단 때 LLM에 보여 준다
             tool_log.append({"tool": name, "args": args, "error": res["error"]})
             limited.append(f"{name} 툴 에러로 근거 일부 없음")
@@ -593,7 +595,7 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "review": state.get("review"), "plan": state["plan"], "lookups": state["lookups"],
         "evidence": state["evidence"],           # 툴이 돌려준 원본. 후속 요청은 다시 조회하지 않고 이걸로 답한다
         "counters": state["counters"],
-        "synthetic": SYNTHETIC,
+        "synthetic": source_for(config).synthetic,
         "llm": llm_setting(config),
     }
     if state.get("draft"):                       # 보고서가 있으면 값 → 계산 → 원문을 따라갈 추적 기록도 남긴다
