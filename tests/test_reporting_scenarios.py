@@ -325,3 +325,20 @@ def test_runs_in_the_same_second_keep_separate_records(tmp_path) -> None:
     for _ in range(3):
         run("normal")
     assert len(list(tmp_path.glob("*_report.json"))) == len(list(tmp_path.glob("*_trace.md"))) == 3
+
+
+@pytest.mark.parametrize(("text", "rejected"), [
+    ("공시값과 재계산값은 같습니다.", True), ("두 값은 동일합니다.", True), ("차이가 없습니다.", True),
+    ("값이 정확합니다.", True), ("투자를 권합니다.", True), ("공시값과 재계산값이 불일치합니다.", True),
+    ("사유는 다음과 같습니다.", False), ("재계산값에서 공시값을 뺀 차이는 {vr_1.difference}입니다.", False),
+])
+def test_report_check_rejects_judgment_and_opinion(text: str, rejected: bool) -> None:
+    row = {"calculation_status": "computed", "outcome": "held", "reason": "정책 미정", "difference": "0.00"}
+    scope = {"fund_key": "Synthetic Fund", "as_of_date": "2026-03-31"}
+    assert bool(nodes.text_violations("x", text, {"vr_1": row}, scope)) == rejected
+
+
+def test_mismatch_can_be_written_only_when_judged_so() -> None:
+    row = {"calculation_status": "computed", "outcome": "mismatch", "reason": None}
+    scope = {"fund_key": "Synthetic Fund", "as_of_date": "2026-03-31"}
+    assert not nodes.text_violations("x", "공시값과 재계산값의 불일치로 확인이 필요합니다.", {"vr_1": row}, scope)

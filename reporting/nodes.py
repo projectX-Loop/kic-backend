@@ -30,7 +30,9 @@ from .trace import build_trace, to_markdown
 
 TAG = re.compile(r"\{([A-Za-z0-9_]+)(?:\.([a-z_]+))?\}") # 이름표 {참조ID} 또는 검증 결과의 값 하나 {참조ID.이름} (이름은 fields.py)
 RAW_NUMBER = re.compile(r"\d[\d,.]*") # LLM이 직접 쓴 숫자 (단위가 없거나 "1,000억"이어도. 펀드 이름·기준일 속 숫자는 검사 때 뺀다)
-STATUS_WORDS = re.compile(r"(?<!불)일치|검증 완료|비교 가능") # 상태 판정은 코드·사람 몫 (LLM이 직접 쓰면 안 됨)
+# 상태 판정·투자 의견은 코드·사람 몫 (LLM이 직접 쓰면 안 됨). "다음과 같습니다" 같은 안내 문장은 걸리지 않게 한다
+STATUS_WORDS = re.compile(r"(?<!불)일치|검증 완료|비교 가능|(?<!다음과 )(?<!아래와 )같습니다|동일합니다|동일한 값|차이[가는] 없|차이가 나지 않"
+                          r"|정확합니다|문제[가는]? ?없|우수한|양호한|투자를 (?:권|추천)|매수|매도")
 BUILTIN_TAGS = {"n_review"} # 코드가 계산해서 채우는 이름표
 
 
@@ -489,6 +491,10 @@ def _report_violations(state: dict) -> list[str]:
     return v
 
 
+def _says_mismatch(e: dict) -> bool:
+    return "calculation_status" in e and (e["outcome"] == "mismatch" or "불일치" in (e.get("reason") or ""))
+
+
 def text_violations(where: str, text: str, evidence: dict, scope: dict) -> list[str]:
     """LLM이 쓴 글 하나의 이름표·숫자·판정 표현 검사 (보고서 절과 후속 요청 답변이 같이 쓴다)."""
     v, builtins = [], dict.fromkeys(BUILTIN_TAGS, 0)
@@ -500,8 +506,11 @@ def text_violations(where: str, text: str, evidence: dict, scope: dict) -> list[
         plain = plain.replace(name, "")
     if nums := [m.group(0) for m in RAW_NUMBER.finditer(plain)]:
         v.append(f"{where}: 이름표 없이 쓴 숫자 {nums}")
-    if words := STATUS_WORDS.findall(plain):
-        v.append(f"{where}: 상태 단정 표현 {words}")
+    words = STATUS_WORDS.findall(plain)
+    if "불일치" in plain and not any(_says_mismatch(e) for e in evidence.values()):
+        words.append("불일치")                   # 판정이나 사유가 불일치일 때만 쓸 수 있다
+    if words:
+        v.append(f"{where}: 판정·의견 표현 {words}")
     return v
 
 
