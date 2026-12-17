@@ -54,7 +54,7 @@ uv run --locked uvicorn app.main:app
 curl -fsS http://127.0.0.1:8000/health
 ```
 
-도메인 개발에 필요한 의존성은 `uv sync --locked --extra extraction`, `--extra postgres`, `--extra reporting`으로 선택한다. `extraction`은 PaddleOCR·PaddlePaddle, `postgres`는 Psycopg, `reporting`은 LangGraph를 설치한다. 문서 접수에 쓰는 pypdf와 multipart 파서는 기본 의존성에 포함한다. 같은 환경에서 모두 사용하려면 `uv sync --locked --all-extras`를 실행한다. 배포용 wheel은 `uv build --wheel`로 빌드한다.
+도메인 개발에 필요한 의존성은 `uv sync --locked --extra extraction`, `--extra postgres`, `--extra reporting`으로 선택한다. `extraction`은 PaddleOCR·PaddlePaddle, `postgres`는 Psycopg, `reporting`은 LangGraph·OpenAI SDK를 설치한다. 문서 접수에 쓰는 pypdf와 multipart 파서는 기본 의존성에 포함한다. 같은 환경에서 모두 사용하려면 `uv sync --locked --all-extras`를 실행한다. 배포용 wheel은 `uv build --wheel`로 빌드한다.
 
 ## 문서 스키마 적용
 
