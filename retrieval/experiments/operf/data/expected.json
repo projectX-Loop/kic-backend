@@ -1,0 +1,12 @@
+{
+  "file_id": "operf-pe-2026q1",
+  "page": 1,
+  "table": "Private Equity Portfolio",
+  "answers": {
+    "q1": {"row_id": "r08", "row": 8, "column": 2, "header": "Partnership"},
+    "q2": {"row_id": "r09", "row": 9, "column": 4, "header": "Total Capital Contributed"},
+    "q3": {"row_id": "r04", "row": 4, "column": 6, "header": "Fair Market Value"},
+    "q4": {"row_id": "r02", "row": 2, "column": 5, "header": "Total Capital Distributed"},
+    "q5": {"row_id": "r07", "row": 7, "column": 7, "header": "Total Value Multiple"}
+  }
+}
