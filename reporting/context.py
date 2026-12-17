@@ -140,14 +140,15 @@ def build_composer_context(state: dict) -> dict[str, Any]:
 
 
 def build_followup_context(state: dict) -> dict[str, Any]:
-    """후속 요청: 질문, 이 보고서의 범위, 이름표로 쓸 수 있는 값의 이름, 확인 사유, 작업 단계와 조회 순서 (금융 수치 없음).
+    """후속 요청: 질문, 이 보고서의 범위와 상태(승인·반려), 이름표로 쓸 수 있는 값의 이름, 확인 사유, 작업 단계와 조회 순서 (금융 수치 없음).
 
     사유·순서를 주는 이유: 모르면 LLM이 사유가 없다고 하거나 순서를 지어낸다.
     """
     rows = list(state["evidence"].values())
     return {"question": state["question"],
             "report": {"fund_key": state["scope"]["fund_key"], "as_of_date": state["scope"]["as_of_date"],
-                       "metrics": sorted({e["rule_code"] for e in rows if "rule_code" in e})},
+                       "metrics": sorted({e["rule_code"] for e in rows if "rule_code" in e}),
+                       "status": state["report_status"]},
             "evidence_refs": [{k: e[k] for k in _REF_FIELDS if k in e} | _field_names(e) for e in rows],
             "review_reasons": [{"id": e["id"], "reason": validation_fields(e)["reason"],
                                 "source_not_found": [ROLE_KO.get(r, r) for r in e.get("unverified", [])]} for e in rows if needs_review(e)],

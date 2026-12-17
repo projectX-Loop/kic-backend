@@ -20,7 +20,7 @@ from .fakes import TEMPLATES
 from .llm import LLMFailed, call_json, llm_setting
 from .runlog import get_logger
 from .tools import OUTCOME_KO
-from .trace import data_label, llm_label, lookups_markdown, metrics_markdown, status_label, steps_markdown, values_markdown
+from .trace import REPORT_STATUS_KO, data_label, llm_label, lookups_markdown, metrics_markdown, status_label, steps_markdown, values_markdown
 
 NODE = "후속 요청"
 OUT_OF_SCOPE = "이 보고서의 펀드·기준일·지표를 벗어난 요청이라 답하지 않았습니다. 새 보고서로 요청해 주세요."
@@ -86,6 +86,7 @@ def follow_up(run_id: str, question: str, llm: str = "fake") -> dict[str, Any]:
     log_id = f"{run_id}_followup{number}"
     state = {"run_id": log_id, "question": question, "scope": record["scope"], "evidence": record["evidence"],
              "plan": record["plan"], "lookups": record["lookups"],
+             "report_status": REPORT_STATUS_KO.get(record["status"], record["status"]),
              "template": TEMPLATES[record["request"]["template_code"]], "counters": {"llm_calls": 0}}
     config = {"configurable": {"llm": llm}}
     in_scope, topics, explanation, calls = _explain(state, config, len(record["review_items"]))

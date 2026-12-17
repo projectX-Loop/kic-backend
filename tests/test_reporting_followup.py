@@ -89,14 +89,14 @@ def test_each_followup_is_saved_and_original_is_unchanged(tmp_path) -> None:
 def test_model_gets_no_values(tmp_path) -> None:
     run_id = _report(tmp_path, "normal")
     rec = json.loads((tmp_path / f"{run_id}_report.json").read_text(encoding="utf-8"))
-    sent = json.dumps(build_followup_context({**rec, "question": QUESTION}), ensure_ascii=False)
+    sent = json.dumps(build_followup_context({**rec, "question": QUESTION, "report_status": "승인"}), ensure_ascii=False)
     assert "1.30" not in sent and "$100.0" not in sent
 
 
 def test_model_gets_review_reason_and_lookup_order(tmp_path) -> None:
     run_id = _report(tmp_path, "unverified")
     rec = json.loads((tmp_path / f"{run_id}_report.json").read_text(encoding="utf-8"))
-    ctx = build_followup_context({**rec, "question": QUESTION})
+    ctx = build_followup_context({**rec, "question": QUESTION, "report_status": "승인"})
     assert ctx["review_reasons"] == [{"id": "vr_17", "reason": "원문 근거 미확인", "source_not_found": ["잔존가치"]}]
     assert ctx["lookups_in_order"][0]["tool"] == "검증 결과 조회"
     assert "empty" in [x["status"] for x in ctx["lookups_in_order"]]
@@ -119,3 +119,16 @@ def test_unknown_run_is_reported(monkeypatch, capsys) -> None:
     with pytest.raises(SystemExit):
         followup.main()
     assert "실행 기록이 없음" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("scenario", "status"), [("normal", "승인"), ("reject", "반려")])
+def test_model_gets_report_status(monkeypatch, tmp_path, scenario: str, status: str) -> None:
+    run_id, seen = _report(tmp_path, scenario), []
+
+    def call(_node, _purpose, state, *_, **__):
+        seen.append(build_followup_context(state))
+        return _answer("답변입니다."), 1
+
+    monkeypatch.setattr(followup, "call_json", call)
+    follow_up(run_id, QUESTION)
+    assert seen[0]["report"]["status"] == status
