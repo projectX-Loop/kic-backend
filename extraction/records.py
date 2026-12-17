@@ -40,6 +40,7 @@ class GridCell:
     text: str
     rowspan: int = 1
     colspan: int = 1
+    header: bool = False
 
 
 def pt_to_px(bbox_pt: Bbox, origin_px: tuple[int, int], dpi: int) -> Bbox:

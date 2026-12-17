@@ -31,6 +31,24 @@ def _hdist(a: Bbox, b: Bbox) -> float:
     return max(0.0, a[0] - b[2], b[0] - a[2])
 
 
+def numeric_conflict(words: Sequence[Word]) -> bool:
+    """숫자 조각 사이가 글자 높이 절반보다 멀거나 서로 다른 줄이면 결합을 보류한다."""
+    previous = None
+    for word in words:
+        if not any(ch.isdigit() for ch in word.text):
+            if any(ch.isalpha() for ch in word.text):
+                previous = None
+            continue
+        a, b = previous, word.bbox
+        previous = b
+        if a is None:
+            continue
+        limit = min(a[3] - a[1], b[3] - b[1]) / 2
+        if _hdist(a, b) > limit or abs(a[1] + a[3] - b[1] - b[3]) >= 2 * limit:
+            return True
+    return False
+
+
 def _key(texts):
     """셀·단어마다 표기를 접어 이은 행 문자열. 빈 문자열은 무엇과도 같지 않게 고유 객체로."""
     return "".join(fold(t) for t in texts) or object()
@@ -159,7 +177,9 @@ def _assign_main(cells: list[GridCell], line: list[Word]) -> dict[int, list[Word
 
 def _rule(cell: GridCell, words: Sequence[Word]) -> str | None:
     """이 단어들이 셀의 OCR 글자와 같다고 볼 근거. 단어가 없거나 다르면 None."""
-    return match_rule(cell.text, " ".join(x.text for x in words)) if words else None
+    if not words or numeric_conflict(words):
+        return None
+    return match_rule(cell.text, " ".join(x.text for x in words))
 
 
 def match_cells(grid: Sequence[GridCell], words: Sequence[Word], defined: Collection[str]

@@ -17,6 +17,11 @@ def normalize(text: str) -> str:
     return re.sub(r"[\s$]", "", text)
 
 
+def is_number(text: str) -> bool:
+    """금액·비율·배수 표기 전체가 숫자인 원문 단어만 센다."""
+    return _NUMERIC.fullmatch(normalize(text).lstrip("€£₩¥")) is not None
+
+
 def fold(text: str) -> str:
     """normalize 뒤 표기만 다른 것을 한 꼴로. 단독 대시 → '-', 숫자 꼴은 그대로, 그 밖(문자)은
     따옴표·㈜·글자 사이 긴 대시·채움선. 쉼표·마침표·괄호·부호처럼 값이 달라지는 글자는 건드리지 않는다."""
