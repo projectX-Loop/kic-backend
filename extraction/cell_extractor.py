@@ -1,4 +1,5 @@
 """2단: 1단 표 파일 → 셀 줄 JSONL + 요약 stage2(설계서 5.3·5.4·7절). 읽지 못한 표의 셀은 지어내지 않는다."""
+import hashlib
 import json
 import logging
 import math
@@ -12,13 +13,14 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
-from extraction.cell_matcher import MatchedCell, match_cells
+from extraction.cell_matcher import MatchedCell, match_cells, numeric_conflict
 from extraction.grid_lines import draw_grid
+from extraction.number_recovery import check_numbers
 from extraction.records import GridCell, InputError, Word, px_to_pt, union
-from extraction.table_grid import grid_shape, parse_table_html
+from extraction.table_grid import column_headers, grid_shape, parse_table_html
 from extraction.table_reader import OCR_MODEL
 from extraction.table_split import split_images, stitch
-from extraction.text_normalizer import fold, header_text, match_rule
+from extraction.text_normalizer import fold, is_number, match_rule
 
 log = logging.getLogger(__name__)
 
@@ -76,6 +78,23 @@ def _cell_image(image: np.ndarray, box) -> np.ndarray:
     return np.asarray(im.resize((im.width * ZOOM, im.height * ZOOM), Image.Resampling.LANCZOS))
 
 
+def _coverage(grid: list[GridCell], depth: int, lines: list[dict], unassigned: list[Word],
+              unsafe: set[tuple[int, int]], has_words: bool) -> dict:
+    """명시적 공백과 병합 범위 밖의 구멍을 구분하고 원문 숫자 누락 후보를 알린다."""
+    rows, cols = grid_shape(grid)
+    occupied = {(c.row + i, c.col + j) for c in grid for i in range(c.rowspan) for j in range(c.colspan)}
+    missing = [[r, c] for r in range(rows) for c in range(cols) if (r, c) not in occupied]
+    blanks = [[c.row, c.col] for c in grid if not c.text.strip()]
+    numbers = sum(is_number(w.text) for w in unassigned if not w.superscript)
+    header_only = (depth > 1 or any(c.header for c in grid)) and not any(x["row"] >= depth for x in lines)
+    uncertain = any(not _clean(x) for x in lines if x["row"] >= depth)
+    leftover = any(any(ch.isalnum() for ch in w.text) for w in unassigned)
+    status = "review" if missing or unsafe or leftover or uncertain or header_only else "ok"
+    return {"status": status if has_words else "unverifiable", "header_rows": depth,
+            "header_only": header_only, "missing_cells": missing, "blank_cells": blanks, "unassigned_numbers": numbers,
+            "numeric_conflicts": [list(pos) for pos in sorted(unsafe)]}
+
+
 def _cell_lines(meta: dict, grid: list[GridCell], reread: dict[tuple[int, int], str] | None = None
                 ) -> tuple[list[dict], dict]:
     """(셀 줄들, stage2에서 rows·cols·시간을 뺀 나머지). reread는 {(행, 열): mismatch 칸만 잘라 다시 읽은 글}."""
@@ -88,14 +107,17 @@ def _cell_lines(meta: dict, grid: list[GridCell], reread: dict[tuple[int, int], 
         cells = [MatchedCell(c.row, c.col, c.text, "no_text_layer", (), ()) for c in grid if c.text.strip()]
         unassigned = []
 
-    heads = {c.col: header_text(c.text) for c in grid if c.row == 0}
+    depth, heads = column_headers(grid)
+    spans = {(c.row, c.col): c.colspan for c in grid}
+    cells, unassigned, audit = check_numbers(grid, depth, cells, unassigned, _conflict_cols(cells, spans))
+    violations = {tuple(pos) for pos in audit["column_violations"]}
+    unsafe = {(c.row, c.col) for c in cells if numeric_conflict(c.value_words)}
     values = {(c.row, c.col): " ".join(x.text for x in c.value_words) or c.ocr_text for c in cells}
     row_header: dict[int, str] = {}
     for (r, _), v in sorted(values.items()):
         if r not in row_header and _LETTER.search(v):
             row_header[r] = v
 
-    spans = {(c.row, c.col): c.colspan for c in grid}
     conflicts = _conflict_cols(cells, spans)
     # 다시 읽기로 match로 올릴 칸(자리 → 올린 셀). 단어 상자를 잘라 읽으면 그 단어가 나오는 것이 당연하므로 "다시 읽은 글이
     # 원문과 같다"만으로는 단어가 제 칸에 배정됐는지 알 수 없다. 그래서 표 읽기 글과 원문의 글자 수가 같을 때(글자를 바꿔
@@ -104,7 +126,8 @@ def _cell_lines(meta: dict, grid: list[GridCell], reread: dict[tuple[int, int], 
     ups = {}
     for i, c in enumerate(cells):
         v, again = values[c.row, c.col], (reread or {}).get((c.row, c.col), "")
-        rule = (c.status == "mismatch" and spans.get((c.row, c.col), 1) == 1 and c.col not in conflicts
+        rule = (c.status == "mismatch" and (c.row, c.col) not in unsafe and (c.row, c.col) not in violations
+                and spans.get((c.row, c.col), 1) == 1 and c.col not in conflicts
                 and len(fold(c.ocr_text)) == len(fold(v)) and again.strip() and match_rule(again, v))
         if rule:
             ups[i] = replace(c, status="match", rule=rule)
@@ -123,22 +146,26 @@ def _cell_lines(meta: dict, grid: list[GridCell], reread: dict[tuple[int, int], 
         box = union(x.bbox for x in c.value_words) if c.value_words else None
         lines.append({
             "doc_id": doc["id"], "version": doc["version"], "table_id": meta["table_id"], "page": meta["page"],
-            "row": c.row, "col": c.col, "row_header": row_header.get(c.row), "col_header": heads.get(c.col) or None,
+            "row": c.row, "col": c.col, "row_header": row_header.get(c.row),
+            "col_header": " / ".join(heads[c.row, c.col]) or None,
             "value": values[c.row, c.col], "ocr_value": c.ocr_text,
             "reread_value": (reread or {}).get((c.row, c.col)), "status": c.status, "match_rule": c.rule,
             "footnotes": [{"marker": m, "text": notes[m]} for m in dict.fromkeys(x.text for x in c.marker_words)],
             "outside_region": any(x.outside_region for x in c.value_words + c.marker_words),
-            "col_conflict": c.col in conflicts,
+            "col_conflict": c.col in conflicts or (c.row, c.col) in violations,
             "bbox_px": None if box is None else list(box),
             "bbox_pt": None if box is None else list(px_to_pt(box, origin, dpi)),
+            "col_header_path": heads[c.row, c.col],
         })
     counts = dict.fromkeys(STATUSES, 0)
     for x in lines:
         counts[x["status"]] += 1
     rest = {"counts": counts, "outside_region_cells": sum(x["outside_region"] for x in lines),
-            "col_conflicts": conflicts,
+            "col_conflicts": sorted(set(conflicts) | {col for _, col in violations}),
             "unassigned_words": [{"text": x.text, "bbox_px": list(x.bbox)} for x in unassigned],
             "reread": None if reread is None else {"cells": len(reread), "matched": confirmed}}
+    rest["coverage"] = _coverage(grid, depth, lines, unassigned, unsafe, bool(words))
+    rest["coverage"].update(audit)
     return lines, rest
 
 
@@ -163,7 +190,7 @@ def _retry_split(meta: dict, image: np.ndarray, grid: list[GridCell], lines: lis
     (격자, 셀 줄, 나머지, 요약의 split). 조각에도 같은 머리글 그림이 붙으므로 머리글만 어긋난 표는 다시 읽지 않는다.
     2026-12-15 OPERF 2026Q1 9쪽 실행(VL 1.8): 통째로만 3,527칸 → 3,610칸. 7쪽을 다시 읽어 5쪽에서 조각을 썼다.
     격자선 조각이 둘째인 까닭: VL 1.8에서 격자선은 OPERF(7,232 → 7,181칸)와 FinTabNet(97.58 → 92.50%)에서 손해였다."""
-    depth = max((c.rowspan for c in grid if c.row == 0), default=1)
+    depth = rest["coverage"]["header_rows"]
     tops = [x["bbox_px"][1] for x in lines if x["row"] == depth and x["bbox_px"]]
     if not tops:  # 원문이 없거나 첫 본문 줄이 안 맞았다. 그 아래에서 자르면 첫 줄이 머리글 띠에 섞여 조각마다 되풀이된다
         return grid, lines, rest, {"used": False, "reason": "첫 본문 줄이 원문과 맞지 않아 머리글이 어디서 끝나는지 모른다"}
@@ -210,10 +237,22 @@ def _write_summary(path: Path, summary: dict, stage2: dict) -> None:
     path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _complete_output(out: Path, summary: dict) -> bool:
+    if not out.is_file() or not out.stat().st_size:
+        return False
+    stage = summary.get("stage2") or {}
+    digest = stage.get("coverage", {}).get("cells_sha256")
+    if digest:
+        return hashlib.sha256(out.read_bytes()).hexdigest() == digest
+    # 이전 형식은 자동으로 덮어쓰지 않고 저장한 셀 수와 줄 수를 대조한다.
+    counts = stage.get("counts", {})
+    return len(out.read_bytes().splitlines()) == sum(counts.values())
+
+
 def _extract_one(tdir: Path, tid: str, meta: dict, png: Path, summary: dict, reader, force: bool,
                  grid_lines: bool, retry_split: bool, reread: bool) -> str:
     out, spath = tdir / f"{tid}.cells.jsonl", tdir / f"{tid}.summary.json"
-    if out.exists() and not force:
+    if not force and _complete_output(out, summary):
         log.info("%s: %s가 이미 있어 건너뛴다(다시 만들려면 --force)", tid, out.name)
         return "skipped"
     t0, seconds, split = time.perf_counter(), 0.0, None
@@ -248,6 +287,10 @@ def _extract_one(tdir: Path, tid: str, meta: dict, png: Path, summary: dict, rea
             else:
                 lines, rest = _cell_lines(meta, grid, texts)
         rows, cols = grid_shape(grid)
+        if not lines:
+            raise ValueError("추출한 셀이 없다")
+        if rest["coverage"]["status"] != "ok":
+            log.warning("%s: 누락 검증 %s (stage2.coverage 참조)", tid, rest["coverage"]["status"])
     except InputError:
         raise  # 입력 오류(모델 폴더 없음 등)는 실행을 끝낸다
     except Exception as e:  # 표 하나의 실패는 기록하고 다음 표로(7절 2)
@@ -256,7 +299,9 @@ def _extract_one(tdir: Path, tid: str, meta: dict, png: Path, summary: dict, rea
         _write_summary(spath, summary, {"error": reason})
         log.exception("%s: 표를 읽지 못했다", tid)
         return f"error: {reason}"
-    out.write_text("".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines), encoding="utf-8")
+    data = "".join(json.dumps(x, ensure_ascii=False) + "\n" for x in lines).encode("utf-8")
+    out.write_bytes(data)
+    rest["coverage"]["cells_sha256"] = hashlib.sha256(data).hexdigest()
     _write_summary(spath, summary, {"rows": rows, "cols": cols, "ocr_model": getattr(reader, "model_name", OCR_MODEL),
                                     "predict_seconds": seconds, "grid_lines": grid_lines, "split": split,
                                     "reread": rest.pop("reread"), **rest})

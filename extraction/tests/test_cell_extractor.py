@@ -28,7 +28,8 @@ def test_writes_one_line_per_non_empty_cell(doc_dir):                # 검토 �
     assert (cost["row_header"], cost["col_header"], cost["footnotes"], cost["outside_region"]) == ("Alpha", "Cost", [], False)
     assert list(cost) == ["doc_id", "version", "table_id", "page", "row", "col", "row_header", "col_header",
                           "value", "ocr_value", "reread_value", "status", "match_rule", "footnotes", "outside_region", "col_conflict",
-                          "bbox_px", "bbox_pt"]
+                          "bbox_px", "bbox_pt", "col_header_path"]
+    assert cost["col_header_path"] == ["Cost"]
     assert (cost["match_rule"], rows[0, 0]["match_rule"]) == ("exact", None)      # match가 아니면 null
     assert not any(x["col_conflict"] for x in lines(doc_dir))          # 열이 정렬된 표
     assert rows[0, 0]["status"] == "unmatched" and rows[0, 0]["bbox_px"] is None and rows[0, 0]["bbox_pt"] is None
@@ -79,7 +80,7 @@ def test_stage2_is_added_and_stage1_is_untouched(doc_dir):
     after = json.loads(path.read_text(encoding="utf-8"))
     assert list(after) == ["table_id", "stage1", "stage2"] and after["stage1"] == before["stage1"]
     assert list(after["stage2"]) == ["rows", "cols", "ocr_model", "predict_seconds", "grid_lines", "split", "reread", "counts",
-                                     "outside_region_cells", "col_conflicts", "unassigned_words"]
+                                     "outside_region_cells", "col_conflicts", "unassigned_words", "coverage"]
     assert after["stage2"]["outside_region_cells"] == 0 and after["stage2"]["col_conflicts"] == []
     extract_cells(doc_dir, FixtureReader(ValueError("x")), force=True)          # 다시 돌려 실패해도 stage1은 그대로
     again = json.loads(path.read_text(encoding="utf-8"))

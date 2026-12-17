@@ -191,3 +191,12 @@ def test_stage2_flags_attached_stars(operf_pdf, tmp_path):                    # 
     cells, s2 = run_page1(operf_pdf, tmp_path, narrowed(41), line_tables=no_lines)
     assert star_rows(cells) == STAR_ROWS
     assert sum(c["outside_region"] for c in cells) == 12 and s2["outside_region_cells"] == 12
+
+
+def test_superscript_markers_are_kept_for_review_but_not_counted_as_missing_amounts(page1_cells):
+    _, summary, meta = page1_cells
+    stage = summary["stage2"]
+    markers = [w["bbox_px"] for w in meta["words"] if w["text"] == "1" and w["superscript"]]
+    assert len(markers) == 2
+    assert all(any(w["bbox_px"] == box for w in stage["unassigned_words"]) for box in markers)
+    assert stage["coverage"]["unassigned_numbers"] == 0
