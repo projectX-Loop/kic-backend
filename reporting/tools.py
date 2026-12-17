@@ -1,9 +1,7 @@
 """툴 정의 (틀). 칸 이름과 모양은 API 명세(docs/api-draft.md)의 2단계 검증·근거 API를 따른다.
 
-지금: 설명(TOOL_GUIDE)만 연결됨 → context.py가 작업 계획·실행기 입력에 씀.
-      툴 함수는 몸통이 비어 있고, 실행은 계속 fakes.TOOLS가 한다.
-나중에: 함수 안을 저장소 조회 함수(검증 조회·판본별 근거 조회) 호출로 채우고,
-      nodes.py의 `from .fakes import TOOLS` 대신 이 툴을 쓴다.
+지금: 툴 이름·인자·설명은 여기서 정하고, 실행할 함수는 source.py가 고른다 (합성 데이터 또는 JSON 파일).
+나중에: 아래 빈 함수를 저장소 조회 함수(검증 조회·판본별 근거 조회) 호출로 채우고, source.py에서 DB도 고를 수 있게 한다.
       (선택) 실행기를 모델 툴 호출 기능으로 바꾸면 function_schemas()를 tools=로 넘긴다. 지금은 JSON 한 걸음씩.
 
 첫 범위는 검증 결과 하나(TVPI)라 툴은 두 개다. 지표 조회·비교 판정·규정 검색은 해당 범위가 생길 때 다시 둔다.
@@ -78,4 +76,4 @@ def get_evidence(file_id: str, evidence_id: str) -> list[dict]:
     raise NotImplementedError("TODO: 같은 판본의 원문 근거 조회 (다른 파일의 근거는 없음)")
 
 
-TOOLS = {name: globals()[s["fn"]] for name, s in TOOL_SCHEMAS.items()}   # 아직 안 씀 (지금은 fakes.TOOLS)
+TOOLS = {name: globals()[s["fn"]] for name, s in TOOL_SCHEMAS.items()}   # 아직 안 씀 (지금은 source.py가 고른 툴)

@@ -20,7 +20,7 @@ _ACTIONS = {
     "SCOPE_MISMATCH": "펀드·기준일·산출 기준이 서로 맞는지 원문에서 확인해 주세요.",
     "CURRENCY_MISMATCH": "입력값의 통화를 원문에서 확인해 주세요.",
     "INVALID_SCALE": "표의 금액 단위를 원문에서 확인해 주세요.",
-    "INVALID_INPUT": "입력값의 원문 표기 확인해 주세요.",
+    "INVALID_INPUT": "입력값의 원문 표기를 확인해 주세요.",
     "DISCLOSED_VALUE_MISSING": "공시 TVPI가 원문에 있는지 확인해 주세요.",
     "COMPARISON_POLICY_PENDING": "공시값과 재계산값의 차이를 보고 승인 여부를 판단해 주세요.",
 }

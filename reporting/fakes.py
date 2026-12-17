@@ -4,7 +4,7 @@
 
 - 데이터 모양은 API 명세(docs/api-draft.md)의 `GET /validations/{id}`·`GET /documents/{file_id}/evidence/{id}` 응답을 따른다.
   금융 수치는 십진 문자열, 모르는 값은 None. 허용오차·반올림 정책 전까지 `outcome`은 `held`다.
-- 툴 2개는 아래 합성 데이터를 돌려준다. 툴 이름·칸은 tools.py를 따른다. 진짜 툴은 tools.py에 채운다.
+- 툴 2개는 아래 합성 데이터를 돌려준다. 툴 이름·칸은 tools.py를 따른다. JSON 파일을 읽는 툴은 source.py에 있다.
 - 가짜 LLM은 시나리오별로 정해 둔 응답을 돌려준다. 진짜 LLM을 붙여도 갈림길 테스트용으로 남긴다.
 """
 from __future__ import annotations
@@ -21,6 +21,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
     "tvpi": {
         "template_code": "tvpi",
         "name": "TVPI 운용성과 보고",
+        "rule_code": "TVPI",          # 이 양식으로 쓸 수 있는 검증 규칙
         "sections": [
             {"id": "performance", "title": "TVPI 성과", "required": True,
              "needs": [NEED_VALIDATION, NEED_SOURCES],   # 이 절을 쓰는 데 필요한 근거 (코드가 꼭 조회하고, 작업 계획의 완료 기준이 된다)

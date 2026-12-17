@@ -69,6 +69,12 @@ def test_unknown_validation_is_held(tmp_path) -> None:
     assert run("normal", data=_write(tmp_path, DATA), validation_id="999") == "held"
 
 
+def test_validation_of_another_metric_is_held(tmp_path) -> None:
+    data = _broken(lambda d: d["validations"][0].update(rule_code="IRR"))
+    assert run("normal", data=_write(tmp_path, data), validation_id="15") == "held"
+    assert "양식과 검증 규칙이 다름" in _record(tmp_path)["notice"]
+
+
 def test_evidence_of_another_file_is_not_returned(tmp_path) -> None:
     tools = load_json(_write(tmp_path, DATA)).tools
     assert tools["근거 조회"](file_id="6", evidence_id="605")[0]["raw_text"] == "1.62x"
@@ -85,6 +91,15 @@ def _broken(change) -> dict:
     (lambda d: d.pop("evidence"), r"파일: 빠진 칸 \['evidence'\]"),
     (lambda d: d["validations"][0].pop("outcome"), r"validations\[0\]: 빠진 칸 \['outcome'\]"),
     (lambda d: d["validations"][0].update(disclosed_value=1.62), "문자열이어야 하는 칸"),
+    (lambda d: d["validations"][0].update(disclosed_value="1.62x"), r"십진수여야 하는 칸 \['disclosed_value'\]"),
+    (lambda d: d["validations"][0]["inputs"][0].update(value="100,000,000"), "십진수여야 하는 칸"),
+    (lambda d: d["validations"][0]["inputs"][0].update(raw_value=100.0), "문자열이어야 하는 칸"),
+    (lambda d: d["validations"][0].update(fund_key=None), "문자열이어야 하는 칸"),
+    (lambda d: d["validations"][0].update(inputs=None), "목록이어야 하는 칸"),
+    (lambda d: d["validations"][0]["inputs"][0].update(evidence=None), "목록이어야 하는 칸"),
+    (lambda d: d["validations"][0].update(outcome="ok"), "모르는 판정 'ok'"),
+    (lambda d: d["validations"][0]["inputs"][0].update(role="fees"), "모르는 입력값 역할"),
+    (lambda d: d["validations"][0]["inputs"].append(d["validations"][0]["inputs"][0]), "같은 역할의 입력값"),
     (lambda d: d["validations"][0]["inputs"][0]["evidence"][0].pop("page"), r"inputs\[0\].evidence\[0\]: 빠진 칸"),
     (lambda d: d["validations"].append(d["validations"][0]), "같은 ID가 두 번"),
     (lambda d: d.update(synthetic="no"), "true 또는 false"),

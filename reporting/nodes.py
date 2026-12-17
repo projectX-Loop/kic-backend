@@ -1,4 +1,4 @@
-"""노드 11개 (흐름도 최종본). LLM은 실행 설정으로 가짜·실제를 고르고, 툴은 아직 합성 데이터를 돌려준다.
+"""노드 11개 (흐름도 최종본). LLM은 실행 설정으로 가짜·실제를 고르고, 툴이 읽을 데이터는 합성 데이터·JSON 파일 중에서 고른다(source.py).
 
 역할 나눔 (기획서 원칙):
   LLM  = 계획·툴 선택·진행 판단·글쓰기        (planner, executor, progress_judge, replanner, composer)
@@ -107,7 +107,10 @@ def understand(state: dict, config: RunnableConfig) -> dict:
     if not rows:
         log.log("understand", "check", "fail", f"없는 검증 결과 '{req['validation_id']}' → 작성 보류")
         return {"notice": f"없는 검증 결과: {req['validation_id']}"}
-    v = rows[0]
+    v, rule = rows[0], TEMPLATES[req["template_code"]]["rule_code"]
+    if v["rule_code"] != rule:                   # 다른 지표의 값을 TVPI라고 쓰지 않게
+        log.log("understand", "check", "fail", f"양식({rule})과 검증 규칙({v['rule_code']})이 다름 → 작성 보류")
+        return {"notice": f"양식과 검증 규칙이 다름: 양식 {rule}, 검증 결과 {v['rule_code']}"}
     scope = {k: v[k] for k in ("validation_id", "file_id", "fund_key", "as_of_date")}
     log.log("understand", "check", summary=f"범위 고정: 검증 {scope['validation_id']} · 파일 {scope['file_id']} · "
                                             f"{scope['fund_key']} · {scope['as_of_date']}", data={"scope": scope})

@@ -11,17 +11,24 @@ from __future__ import annotations
 import functools
 import json
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable
 
 from . import fakes
+from .fields import ROLE_KO
+from .tools import OUTCOME_KO
 
 _VALIDATION_KEYS = {"validation_id", "file_id", "fund_key", "expected_as_of_date", "as_of_date", "basis", "rule_code", "rule_version",
                     "calculation_status", "outcome", "reason_code", "reason", "disclosed_value", "computed_value", "difference", "inputs"}
 _INPUT_KEYS = {"role", "raw_value", "value", "unit", "currency", "scale", "evidence"}
 _LINK_KEYS = {"role", "evidence_id", "page", "locator"}
 _EVIDENCE_KEYS = {"file_id", "evidence_id", "page", "locator", "kind", "raw_text"}
-_TEXT_KEYS = {"validation_id", "file_id", "evidence_id", "value", "scale", "disclosed_value", "computed_value", "difference"}
+# ID와 금융 수치는 문자열이다. 숫자로 오면 "1.30"이 1.3이 되므로 받지 않는다
+_NUMBER_KEYS = {"value", "scale", "disclosed_value", "computed_value", "difference"}   # 십진 문자열 또는 null ("1.62x"·"100,000"은 안 됨)
+_REQUIRED_TEXT = {"validation_id", "file_id", "evidence_id", "fund_key", "as_of_date", "rule_code", "raw_text"}   # null이면 안 되는 글
+_OPTIONAL_TEXT = {"raw_value", "reason", "reason_code"}
+_LIST_KEYS = {"validations", "evidence", "inputs"}
 
 
 class SourceError(ValueError):
@@ -39,9 +46,20 @@ def _require(row: Any, keys: set[str], where: str) -> None:
         raise SourceError(f"{where}: 객체가 아님")
     if missing := sorted(keys - row.keys()):
         raise SourceError(f"{where}: 빠진 칸 {missing}")
-    # ID와 금융 수치는 문자열이다. 숫자로 오면 "1.30"이 1.3이 되므로 받지 않는다
-    if wrong := sorted(k for k in _TEXT_KEYS & keys if row[k] is not None and not isinstance(row[k], str)):
+    if wrong := sorted(k for k in _LIST_KEYS & keys if not isinstance(row[k], list)):
+        raise SourceError(f"{where}: 목록이어야 하는 칸 {wrong}")
+    if wrong := sorted(k for k in keys if (k in _REQUIRED_TEXT and not (isinstance(row[k], str) and row[k].strip()))
+                       or (k in _OPTIONAL_TEXT | _NUMBER_KEYS and row[k] is not None and not isinstance(row[k], str))):
         raise SourceError(f"{where}: 문자열이어야 하는 칸 {wrong}")
+    if wrong := sorted(k for k in _NUMBER_KEYS & keys if row[k] is not None and not _is_number(row[k])):
+        raise SourceError(f"{where}: 쉼표·단위 없는 십진수여야 하는 칸 {wrong}")
+
+
+def _is_number(text: str) -> bool:
+    try:
+        return "_" not in text and Decimal(text).is_finite()
+    except InvalidOperation:
+        return False
 
 
 def _index(rows: list[dict], key: Callable[[dict], Any], where: str) -> dict[Any, dict]:
@@ -63,10 +81,17 @@ def load_json(path: str | Path) -> Source:
         raise SourceError("파일: synthetic은 true 또는 false")
     for n, v in enumerate(data["validations"]):
         _require(v, _VALIDATION_KEYS, f"validations[{n}]")
+        if v["outcome"] not in OUTCOME_KO:
+            raise SourceError(f"validations[{n}]: 모르는 판정 {v['outcome']!r} (가능: {sorted(OUTCOME_KO)})")
         for m, i in enumerate(v["inputs"]):
             _require(i, _INPUT_KEYS, f"validations[{n}].inputs[{m}]")
             for k, link in enumerate(i["evidence"]):
                 _require(link, _LINK_KEYS, f"validations[{n}].inputs[{m}].evidence[{k}]")
+        roles = [i["role"] for i in v["inputs"]]
+        if unknown := sorted({str(r) for r in roles if r not in ROLE_KO}):
+            raise SourceError(f"validations[{n}]: 모르는 입력값 역할 {unknown} (가능: {sorted(ROLE_KO)})")
+        if len(set(roles)) != len(roles):
+            raise SourceError(f"validations[{n}]: 같은 역할의 입력값이 두 번 나옴 {roles}")
     for n, e in enumerate(data["evidence"]):
         _require(e, _EVIDENCE_KEYS, f"evidence[{n}]")
     validations = _index(data["validations"], lambda v: v["validation_id"], "validations")
