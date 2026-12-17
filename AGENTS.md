@@ -23,6 +23,7 @@
 - 기본 의존성은 `uv sync --locked`로 설치하고, 배포용 wheel은 `uv build --wheel`로 빌드한다.
 - 예제 테스트는 `tests/test_health.py`다. 개별 실행은 `uv run --locked pytest tests/test_health.py`, 전체 실행은 `uv run --locked pytest`를 사용한다.
 - 합성 TVPI 입력과 기대값 예시는 `samples/synthetic_tvpi.json`에 둔다.
+- [OPERF 로컬 검색 비교](retrieval/experiments/operf/README.md)는 `retrieval/experiments/operf/`의 `prepare.py`로 `data/`에 표본을 준비하고 `run.py`로 검색·평가한다. SQL은 같은 경로의 `sql/`에 둔다. 개별 검사는 `uv run --locked --extra postgres pytest tests/test_retrieval_operf.py`로 실행한다.
 - 문서 API는 `app/routers/documents.py`, Psycopg 연결과 저장소는 `db/connection.py`, `app/repositories/documents.py`에 둔다. DB 통합 테스트는 `tests/test_documents.py`다.
 - PostgreSQL 16의 1단계 실행 SQL은 `db/001_documents.sql`이다. 설치 명령은 [README의 문서 스키마 적용](README.md#문서-스키마-적용), 단계별 합성 SQL 검증 명령은 [API 명세의 스키마 적용](docs/api-draft.md#스키마-적용)에 둔다.
 - 보고서 작성 에이전트는 `reporting/`이다. LangGraph는 `uv sync --locked --extra reporting`으로 설치한다. 합성 데이터·가짜 LLM 시나리오는 `uv run --locked --extra reporting python -m reporting.run --all`로 실행하고, 로그는 실행 위치의 `logs/`(`REPORTING_LOG_DIR`로 변경)에 남는다.
