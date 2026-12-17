@@ -356,7 +356,8 @@ def _fmt(e: dict) -> str:
         f = validation_fields(e)
         return f"공시 {f.get('disclosed', '없음')}, 재계산 {f.get('computed', '없음')} {validation_note(e)}"
     if "raw_text" in e:                          # 원문 근거 (GET /documents/{file_id}/evidence/{id} 모양)
-        return f"\"{e['raw_text']}\" [출처 파일 {e['file_id']} p.{e['page']} {e['locator']}]"
+        page = f" p.{e['page']}" if e["page"] else ""
+        return f"\"{e['raw_text']}\" [출처 파일 {e['file_id']}{page} {e['locator']}]"
     if "value" in e:
         v = e["value"]
     elif "status" in e:

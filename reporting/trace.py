@@ -15,6 +15,7 @@ from .tools import OUTCOME_KO
 # 검증 규칙 코드 → 산식 (설명, 실제 값을 넣을 자리)
 _FORMULAS = {"TVPI": ("(누적 분배액 + 잔존가치) ÷ 누적 납입액", "({distributed} + {residual}) ÷ {contributed}")}
 _VALUE_KO = {**ROLE_KO, "computed": "재계산 TVPI", "difference": "차이(재계산 − 공시)"}   # 보고서 값 중 추적할 것
+REPORT_STATUS_KO = {"completed": "승인", "partial": "승인 (일부 미완)", "rejected": "반려"}   # 보고서가 있는 실행의 마지막 상태
 _STATUS_KO = {"completed": "완료", "failed": "실패", "pending": "시작 못 함", "in_progress": "끝내지 못함", "replaced": "재계획으로 교체"}
 _LOOKUP_KO = {"found": "찾음", "empty": "결과 없음", "error": "에러"}
 
@@ -84,7 +85,8 @@ def _table(head: list[str], rows: list[list[Any]]) -> list[str]:
 
 
 def _where(src: dict) -> str:
-    place = f"파일 {src['file_id']} · {src['page']}쪽 · {src['locator']}"
+    page = f"{src['page']}쪽" if src["page"] else "쪽 번호 없음"
+    place = f"파일 {src['file_id']} · {page} · {src['locator']}"
     return place + (f" · 원문 \"{src['raw_text']}\"" if src["raw_text"] is not None else " · **근거 미확인**")
 
 
@@ -149,13 +151,20 @@ def data_label(record: dict) -> str:
     return "합성 데이터 (실제 원문 PDF 없음)" if record["synthetic"] else "실제 문서"
 
 
+def status_label(record: dict) -> str:
+    """보고서 상태와 사유. 반려·미완 보고서를 다 된 보고서로 오해하지 않게 한다."""
+    why = [(record.get("review") or {}).get("reason") if record["status"] == "rejected" else None,
+           record["report"].get("incomplete")]
+    return " · ".join(filter(None, [REPORT_STATUS_KO.get(record["status"], record["status"]), *why]))
+
+
 def llm_label(llm: dict) -> str:
     return llm["mode"] + (f" ({llm['model']})" if llm["model"] else "")
 
 
 def to_markdown(record: dict, titles: dict[str, str]) -> str:
     out = [f"# 추적 기록 · {record['run_id']}", "",
-           f"- 상태: {record['status']}",
+           f"- 상태: {status_label(record)}",
            f"- 요청: 양식 {record['request']['template_code']} · 검증 {record['request']['validation_id']}",
            f"- LLM: {llm_label(record['llm'])}",
            f"- 데이터: {data_label(record)}", "",

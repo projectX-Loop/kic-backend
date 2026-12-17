@@ -20,7 +20,7 @@ from .fakes import TEMPLATES
 from .llm import LLMFailed, call_json, llm_setting
 from .runlog import get_logger
 from .tools import OUTCOME_KO
-from .trace import data_label, llm_label, lookups_markdown, metrics_markdown, steps_markdown, values_markdown
+from .trace import data_label, llm_label, lookups_markdown, metrics_markdown, status_label, steps_markdown, values_markdown
 
 NODE = "후속 요청"
 OUT_OF_SCOPE = "이 보고서의 펀드·기준일·지표를 벗어난 요청이라 답하지 않았습니다. 새 보고서로 요청해 주세요."
@@ -28,7 +28,10 @@ NO_EXPLANATION = "설명을 쓰지 못해 최초 실행 기록만 보여 드립�
 
 
 def _load(run_id: str) -> dict[str, Any]:
-    record = json.loads((nodes.LOG_DIR / f"{run_id}_report.json").read_text(encoding="utf-8"))
+    path = nodes.LOG_DIR / f"{run_id}_report.json"
+    if not path.is_file():
+        raise ValueError(f"실행 기록이 없음: {path}")
+    record = json.loads(path.read_text(encoding="utf-8"))
     if "trace" not in record:
         raise ValueError(f"보고서가 없는 실행이라 후속 요청에 답할 수 없음 (상태 {record['status']}: {record['notice']})")
     return record
@@ -64,6 +67,7 @@ def _markdown(record: dict, result: dict) -> str:
              "lookups": ("조회 기록", lambda: lookups_markdown(record))}
     kept = result["kept"]
     out = [f"# 후속 요청 · {record['run_id']}", "", f"> {' '.join(result['question'].split())}", "",
+           f"- 보고서 상태: {status_label(record)}",
            f"- 유지한 조건: {kept['fund_key']} · 기준일 {kept['as_of_date']} · 파일 {kept['file_id']} · 검증 {kept['validation_id']}",
            f"- 유지한 판정: {'·'.join(OUTCOME_KO.get(o, o or '판정 없음') for o in kept['outcomes']) or '없음'}",
            f"- LLM: {llm_label(result['llm'])}", f"- 데이터: {data_label(record)}", "",
@@ -85,7 +89,7 @@ def follow_up(run_id: str, question: str, llm: str = "fake") -> dict[str, Any]:
              "template": TEMPLATES[record["request"]["template_code"]], "counters": {"llm_calls": 0}}
     config = {"configurable": {"llm": llm}}
     in_scope, topics, explanation, calls = _explain(state, config, len(record["review_items"]))
-    result = {"run_id": run_id, "question": question, "in_scope": in_scope, "topics": list(dict.fromkeys(topics)),
+    result = {"run_id": run_id, "report_status": record["status"], "question": question, "in_scope": in_scope, "topics": list(dict.fromkeys(topics)),
               "kept": {**record["scope"], "outcomes": [m["outcome"] for m in record["trace"]["metrics"]]},
               "explanation": explanation or NO_EXPLANATION, "explained_by_model": in_scope and explanation is not None,
               "new_lookups": [], "llm": llm_setting(config), "llm_calls": calls}
@@ -102,6 +106,10 @@ def main() -> None:
     p.add_argument("question")
     p.add_argument("--llm", default="fake", choices=["fake", "openai"])
     a = p.parse_args()
+    try:
+        _load(a.run_id)                          # 기록이나 보고서가 없으면 에러 화면 대신 사유만 알린다
+    except ValueError as e:
+        p.error(str(e))
     print("\n" + follow_up(a.run_id, a.question, a.llm)["markdown"])
 
 

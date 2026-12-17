@@ -65,6 +65,15 @@ def test_values_seen_in_real_tables(tmp_path) -> None:
     assert "TVPI는 확인되지 않았습니다" in _record(tmp_path)["report"]["performance"]
 
 
+def test_missing_page_is_not_shown_as_none(tmp_path) -> None:
+    data = copy.deepcopy(DATA)
+    for row in [*data["evidence"], *(link for i in data["validations"][0]["inputs"] for link in i["evidence"])]:
+        row["page"] = None
+    run("normal", data=_write(tmp_path, data), validation_id="15")
+    text = next(tmp_path.glob("*_trace.md")).read_text(encoding="utf-8")
+    assert "None" not in text and "쪽 번호 없음" in text
+
+
 def test_unknown_validation_is_held(tmp_path) -> None:
     assert run("normal", data=_write(tmp_path, DATA), validation_id="999") == "held"
 

@@ -106,3 +106,16 @@ def test_run_without_report_is_rejected(tmp_path) -> None:
     run_id = _report(tmp_path, "missing_info")
     with pytest.raises(ValueError, match="보고서가 없는 실행"):
         follow_up(run_id, QUESTION)
+
+
+@pytest.mark.parametrize(("scenario", "shown"), [
+    ("normal", "보고서 상태: 승인"), ("reject", "보고서 상태: 반려 · 공시 TVPI 원문 재확인 필요"), ("tool_limit", "보고서 상태: 승인 (일부 미완) · [미완]")])
+def test_report_status_is_shown(tmp_path, scenario: str, shown: str) -> None:
+    assert shown in follow_up(_report(tmp_path, scenario), QUESTION)["markdown"]
+
+
+def test_unknown_run_is_reported(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.argv", ["followup", "nope", QUESTION])
+    with pytest.raises(SystemExit):
+        followup.main()
+    assert "실행 기록이 없음" in capsys.readouterr().err
