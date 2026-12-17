@@ -35,6 +35,16 @@ def merge_region(layout_pt: Bbox, line_tables: Sequence[Bbox]) -> tuple[Bbox, Bb
     return (layout_pt, None) if m is None else (union([layout_pt, m]), m)
 
 
+def merge_regions(layout_pts: Sequence[Bbox], line_tables: Sequence[Bbox]) -> list[tuple[Bbox, Bbox | None]]:
+    """쪽의 표마다 merge_region. 단, 한 PyMuPDF 표에 레이아웃 표가 둘 이상 걸리면 그 표들은 합치지 않는다.
+
+    위아래로 붙은 두 표를 PyMuPDF가 하나로 본 경우다. 합치면 두 표의 영역이 같아져 앞 표가 단어를 다 가져간다."""
+    merged = [merge_region(lp, line_tables) for lp in layout_pts]
+    hits = [m for _, m in merged]
+    return [(lp, None) if m is not None and hits.count(m) > 1 else (region, m)
+            for lp, (region, m) in zip(layout_pts, merged)]
+
+
 def unmatched_line_tables(layout_tables: Sequence[Bbox], line_tables: Sequence[Bbox]) -> list[Bbox]:
     """겹치는 레이아웃 표가 하나도 없는 PyMuPDF 표(5.1 pdf_tables_without_layout)."""
     return [t for t in line_tables if not any(_overlaps(lt, t) for lt in layout_tables)]

@@ -80,6 +80,17 @@ def test_two_tables_and_korean_output_path(tmp_path):                     # 검�
     assert Image.open(d / "tables/p001_t1.png").size == tuple(report(d)["tables"][1]["image_size_px"])
 
 
+def test_adjacent_tables_on_one_pdf_line_table_keep_their_own_words(tmp_path):
+    # 위아래로 붙은 두 표를 PyMuPDF가 선 표 하나로 본 경우. 둘 다 그 선 표로 넓히면 영역이 같아져 앞 표가 단어를 다 가져간다
+    page = [(120, 150, "a"), (120, 300, "b")]
+    layout = [[box("table", 100, 100, 300, 200), box("table", 100, 260, 300, 400)]]
+    d = run(tmp_path, [page], layout, line_tables=lambda page: [(105.0, 105.0, 295.0, 395.0)])
+    words = [[x["text"] for x in json.loads((d / f"tables/p001_t{i}.json").read_text(encoding="utf-8"))["words"]] for i in (0, 1)]
+    assert words == [["a"], ["b"]]
+    assert [t["bbox_pt"] for t in catalog(d)["tables"]] == [pytest.approx([100, 100, 300, 200]), pytest.approx([100, 260, 300, 400])]
+    assert [(t["region_source"], t["pdf_lines_bbox_pt"]) for t in report(d)["tables"]] == [("layout", None)] * 2
+
+
 def test_title_block_and_body_block_is_not_stored(tmp_path):
     # 본문 블록은 저장하지 않는다 — 설계서 2절 비목표·6.5 규칙 2
     page = [(110, 100, "Loose"), (110, 150, "Heading"), (120, 250, "cell"), (110, 350, "Body")]

@@ -15,7 +15,7 @@ from extraction.document_loader import file_sha256, open_pdf, page_words, render
 from extraction.footnote_finder import find_definitions, table_markers
 from extraction.layout_detector import LAYOUT_MODEL
 from extraction.records import Bbox, InputError, Word, center, group_lines, pt_to_px, union
-from extraction.table_region import assign_words, merge_region, unmatched_line_tables
+from extraction.table_region import assign_words, merge_regions, unmatched_line_tables
 
 log = logging.getLogger(__name__)
 
@@ -73,7 +73,7 @@ def build_catalog(pdf_path: Path, out_root: Path, detector, *, version: int = 1,
             layout_pts = [_to_pt(b.bbox) for b in table_boxes]
             other_pts = [_to_pt(b.bbox) for b in others]
             lines = line_tables(page)
-            merged = [merge_region(lp, lines) for lp in layout_pts]
+            merged = merge_regions(layout_pts, lines)
             regions = [m[0] for m in merged]
             words = page_words(page)
             a = assign_words(words, regions, other_pts)
