@@ -21,10 +21,9 @@ def _go(state: dict, src: str, dest: str, why: str = "") -> str:
 
 
 def after_understand(state: dict) -> str:
-    if state.get("aborted"):
-        return _go(state, "understand", "commit", "LLM 실패 → 실패 기록")
+    # 요청 확인은 코드라 LLM 실패가 없다. 필수값 없음·지원 안 하는 양식·없는 검증 결과·조회 실패는 모두 작성 보류
     if state.get("notice"):
-        return _go(state, "understand", "commit", "범위 밖·양식 정보 부족 → 작성 보류")
+        return _go(state, "understand", "commit", "정보 부족·지원 안 하는 양식·없는 검증 결과 → 작성 보류")
     return _go(state, "understand", "planner")
 
 
@@ -79,7 +78,7 @@ def build_graph(checkpointer=None):
     # 경로 설정
     g.add_edge(START, "start")
     g.add_edge("start", "understand")
-    g.add_conditional_edges("understand", after_understand, ["planner", "commit"]) # 실패면 commit, 보류면 commit, 아니면 planner
+    g.add_conditional_edges("understand", after_understand, ["planner", "commit"]) # 보류면 commit, 아니면 planner
     g.add_conditional_edges("planner", after_planner, ["plan_checker", "commit"]) # 실패면 commit, 아니면 plan_checker
     g.add_conditional_edges("plan_checker", after_plan_check, ["executor", "planner", "composer", "commit"]) # executor(통과) / planner(첫 계획 위반) / composer(재계획 위반) / commit(다시 짜도 위반)
     g.add_conditional_edges("executor", after_executor, ["progress_judge", "composer"]) # 실패면 composer, 아니면 progress_judge

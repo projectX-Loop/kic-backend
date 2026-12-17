@@ -1,8 +1,9 @@
 """노드 11개 (흐름도 최종본). 지금은 틀만: 가짜 LLM·가짜 툴로 돌고 로그만 남긴다.
 
 역할 나눔 (기획서 원칙):
-  LLM  = 해석·계획·툴 선택·진행 판단·글쓰기   (understand, planner, executor, progress_judge, replanner, composer)
-  코드 = 계산·검사·분기·값 채우기             (plan_checker, report_checker, 이름표 채우기, 한도)
+  LLM  = 계획·툴 선택·진행 판단·글쓰기        (planner, executor, progress_judge, replanner, composer)
+  코드 = 요청 확인·범위 고정·계산·검사·분기·값 채우기 (understand, plan_checker, report_checker, 이름표 채우기, 한도)
+         요청은 양식 코드 + 검증 결과 ID로 오므로(API 명세 POST /reports) 요청 확인에 LLM을 쓰지 않는다.
   사람 = 확정                                 (human_review)
 정정(영향 절만 재작성) 기능은 이번 범위에서 뺐다.
 """
@@ -19,6 +20,7 @@ from langgraph.types import interrupt
 from .config import (LOG_DIR, NODE_NAMES, MAX_REPLANS, MAX_TASKS, MAX_TOOL_CALLS_PER_TASK,
                     PLAN_RETRY, REPORT_REWRITE)
 from .fakes import TEMPLATES, TOOLS
+from .tools import OUTCOME_KO, TOOL_SCHEMAS, needs_review
 from .llm import LLMFailed, call_json
 from .runlog import get_logger, logged_node
 
@@ -60,52 +62,53 @@ def _fail_during(state: dict, node: str, reason: str, plan: list[dict] | None = 
 @logged_node("start")
 def start(state: dict, config: RunnableConfig) -> dict:
     scenario = config["configurable"].get("scenario", "normal")
-    _log(state).log("start", "run_start", summary=f"시나리오={scenario} | {state['request'].get('request_text', '')}",
+    _log(state).log("start", "run_start", summary=f"시나리오={scenario} | 양식 {state['request'].get('template_code')} · 검증 {state['request'].get('validation_id')}",
                     data={"request": state["request"], "scenario": scenario})
     return {"status": "running", "notice": None, "stop_reason": None, "aborted": False, "plan_source": None,
-            "plan": [], "plan_check": None, "plan_retry": 0,
+            "scope": None, "plan": [], "plan_check": None, "plan_retry": 0,
             "replan_count": 0, "current_task": None, "evidence": {}, "progress": None, "draft": None,
             "rewrite_count": 0, "check": None, "review_queue": [], "review": None, "review_error": None,
             "counters": {"llm_calls": 0, "tool_calls": 0}}
 
 
-# =================================================================== 2. 양식·요청 이해 (코드 필수값 검사 + LLM)
-PERIOD = re.compile(r"^\d{4}Q[1-4]$") # 기준일 형식 (예: 2025Q2)
-
-
+# =================================================================== 2. 양식·요청 확인 (코드: 필수값·양식·범위 고정)
 def _missing_request_fields(req: dict) -> list[str]:
-    """LLM에 맡기기 전에 코드가 요청 필수값을 확인한다 (기획서: 양식 정보 부족 → 작성 보류)."""
+    """요청 필수값 (기획서: 양식 정보 부족 → 작성 보류). 요청 모양은 API 명세 POST /reports를 따른다."""
     missing = []
-    if not req.get("template_id"):
-        missing.append("양식 종류")
-    if not isinstance(req.get("funds"), list) or not req["funds"]:
-        missing.append("대상 펀드")
-    if not isinstance(req.get("as_of"), str) or not PERIOD.match(req["as_of"]):
-        missing.append("기준일(예: 2025Q2)")
+    if not req.get("template_code"):
+        missing.append("양식 코드")
+    if not req.get("validation_id"):
+        missing.append("검증 결과 ID")
     return missing
 
 
 @logged_node("understand")
 def understand(state: dict, config: RunnableConfig) -> dict:
-    if missing := _missing_request_fields(state["request"]):
-        _log(state).log("understand", "check", "fail", f"요청 필수값 없음 {missing} → 작성 보류 (LLM 호출 안 함)",
-                        {"missing": missing})
+    """요청을 코드로 확인하고, 검증 결과에서 범위(검증 ID·파일·펀드·기준일)를 고정한다. LLM은 부르지 않는다.
+
+    범위는 이후 계획 검사(펀드·기간)와 툴 인자(검증 ID·파일 ID)에 쓰여, 다른 검증·다른 판본이 섞이지 않게 한다.
+    """
+    log, req = _log(state), state["request"]
+    if missing := _missing_request_fields(req):
+        log.log("understand", "check", "fail", f"요청 필수값 없음 {missing} → 작성 보류", {"missing": missing})
         return {"notice": f"정보 부족 — 필요한 정보: {missing}"}
+    if req["template_code"] not in TEMPLATES:
+        log.log("understand", "check", "fail", f"지원하지 않는 양식 '{req['template_code']}' → 작성 보류")
+        return {"notice": f"지원하지 않는 양식: {req['template_code']}"}
     try:
-        spec, n = call_json("understand", "understand", state, config,
-                            required=("template_id", "out_of_scope", "missing_info"))
-    except LLMFailed as e:
-        return _fail_before(state, "understand", e)
-    update: dict[str, Any] = {"spec": spec, "counters": _bump(state, llm_calls=n)}
-    if spec["out_of_scope"]:
-        update["notice"] = f"범위 밖 요청: {spec.get('reason', '')}"
-    elif spec["missing_info"]:
-        update["notice"] = f"정보 부족 — 필요한 정보: {spec['missing_info']}"
-    elif spec["template_id"] not in TEMPLATES:          # 양식 찾기는 코드
-        update["notice"] = f"없는 양식: {spec['template_id']}"
-    else:
-        update["template"] = TEMPLATES[spec["template_id"]]
-    return update
+        rows = TOOLS["검증 결과 조회"](validation_id=req["validation_id"])
+    except Exception as e:                       # 조회 실패는 실행 전 실패 → 작성 보류로 마무리
+        log.log("understand", "check", "fail", f"검증 결과 조회 실패: {type(e).__name__}: {e}")
+        return {"notice": f"검증 결과 조회 실패: {type(e).__name__}"}
+    if not rows:
+        log.log("understand", "check", "fail", f"없는 검증 결과 '{req['validation_id']}' → 작성 보류")
+        return {"notice": f"없는 검증 결과: {req['validation_id']}"}
+    v = rows[0]
+    scope = {k: v[k] for k in ("validation_id", "file_id", "fund_key", "as_of_date")}
+    log.log("understand", "check", summary=f"범위 고정: 검증 {scope['validation_id']} · 파일 {scope['file_id']} · "
+                                            f"{scope['fund_key']} · {scope['as_of_date']}", data={"scope": scope})
+    return {"spec": {"template_code": req["template_code"]}, "scope": scope,
+            "template": TEMPLATES[req["template_code"]]}
 
 
 # =================================================================== 3. 작업 계획 (LLM)
@@ -124,10 +127,10 @@ def planner(state: dict, config: RunnableConfig) -> dict:
 # =================================================================== 4. 계획 검사 (코드)
 # 작업 상태 : pending → in_progress → completed
 #   재계획 시 진행 중·남은 작업은 replaced(이력으로 남김), 새 작업이 뒤에 붙는다. 실패는 failed.
-def _plan_violations(plan: list[dict], template: dict, request: dict) -> list[str]:
-    """아직 안 한 작업(pending)만 검사한다. 끝난 작업은 다시 보지 않는다."""
+def _plan_violations(plan: list[dict], template: dict, scope: dict) -> list[str]:
+    """아직 안 한 작업(pending)만 검사한다. 끝난 작업은 다시 보지 않는다. 펀드·기간은 고정한 범위와 같아야 한다."""
     v: list[str] = []
-    funds, as_of = request["funds"], request["as_of"]
+    funds, as_of = [scope["fund_key"]], scope["as_of_date"]
     new = [t for t in plan if t["status"] == "pending"]
     done = {t["id"] for t in plan if t["status"] == "completed"}
     section_ids = {s["id"] for s in template["sections"]}
@@ -139,9 +142,9 @@ def _plan_violations(plan: list[dict], template: dict, request: dict) -> list[st
         if not t["targets"]:
             v.append(f"작업{t['id']}: 대상 펀드 없음")
         if bad := [f for f in t["targets"] if f not in funds]:
-            v.append(f"작업{t['id']}: 요청에 없는 펀드 {bad}")
+            v.append(f"작업{t['id']}: 범위에 없는 펀드 {bad}")
         if t.get("period") != as_of:
-            v.append(f"작업{t['id']}: 요청과 다른 기간 {t.get('period')} (요청 {as_of})")
+            v.append(f"작업{t['id']}: 범위와 다른 기간 {t.get('period')} (범위 {as_of})")
         # 끝난 작업이나 '앞' 작업에만 의존 → 순환 불가
         if bad := [d for d in t["depends_on"] if d not in done and not (d < t["id"] and d in {x["id"] for x in new})]:
             v.append(f"작업{t['id']}: 끝난 작업·앞 작업이 아닌 것에 의존 {bad}")
@@ -155,7 +158,7 @@ def _plan_violations(plan: list[dict], template: dict, request: dict) -> list[st
 def plan_checker(state: dict, config: RunnableConfig) -> dict:
     log = _log(state)
     after_replan = state.get("plan_source") == "replanner"
-    v = _plan_violations(state["plan"], state["template"], state["request"])
+    v = _plan_violations(state["plan"], state["template"], state["scope"])
     log.log("plan_checker", "check", "fail" if v else "ok",
             ("재계획 " if after_replan else "") + ("; ".join(v) if v else "위반 없음"), {"violations": v, "after_replan": after_replan})
     if not v:
@@ -190,7 +193,7 @@ def executor(state: dict, config: RunnableConfig) -> dict:
     # 툴 루프: LLM이 툴 하나를 고름 → 코드가 실행 → 결과를 보고 다음 툴 … → 툴을 안 고르면(done) 끝
     plan = [dict(t) for t in state["plan"]]
     plan[idx]["status"] = "in_progress"
-    as_of = state["request"]["as_of"]
+    scope = state["scope"]
     evidence = dict(state["evidence"])
     tool_log: list[dict] = []        # 이 작업에서 부른 툴과 결과·에러 (다음 판단 때 LLM에 보여 줌, State엔 안 남김)
     used, llm, limited = 0, 0, []
@@ -220,7 +223,8 @@ def executor(state: dict, config: RunnableConfig) -> dict:
             log.log("executor", "tool_call", "fail", f"{err}: '{name}'", {"tool": name, "args": args})
             tool_log.append({"tool": name, "args": args, "error": err})
             continue
-        call_args = {**args, "as_of": as_of}         # 기준일은 LLM이 아니라 코드가 요청 값으로 넣는다
+        # 검증 ID·파일 ID는 LLM이 아니라 코드가 범위 값으로 넣는다 (LLM이 같은 이름을 줘도 범위 값이 이긴다)
+        call_args = {**args, **{k: scope[k] for k in TOOL_SCHEMAS[name].get("scope_args", [])}}
         t0 = time.perf_counter()
         try:
             rows = tool(**call_args)
@@ -300,7 +304,26 @@ def replanner(state: dict, config: RunnableConfig) -> dict:
 
 
 # =================================================================== 8. 보고서 작성 (LLM 글 + 코드 이름표 채우기)
+def _disclosed_page(e: dict) -> int | None:
+    """검증 결과에서 공시 TVPI 값이 있는 쪽 (출처 표시용)."""
+    for inp in e.get("inputs", []):
+        if inp.get("role") == "disclosed":
+            return next((ev["page"] for ev in inp.get("evidence", []) if ev.get("role") == "VALUE"), None)
+    return None
+
+
 def _fmt(e: dict) -> str:
+    if "calculation_status" in e:                # 검증 결과 (API 명세 GET /validations 모양)
+        disclosed, computed = (f"{e[k]}배" if e.get(k) is not None else "없음" for k in ("disclosed_value", "computed_value"))
+        page = _disclosed_page(e)
+        # 보류·불일치는 검토 판본에 올리되 "확인 필요"와 사유를 붙인다 (판정 단어는 LLM이 아니라 코드가 쓴다)
+        ko = OUTCOME_KO.get(e.get("outcome"), e.get("outcome") or "판정 없음")
+        judged = (f" [확인 필요: {e.get('reason') or e.get('reason_code') or ko}]" if needs_review(e)
+                  else f" (판정 {ko})")
+        return (f"공시 {disclosed}, 재계산 {computed}{judged}"
+                + (f" [출처 파일 {e['file_id']} p.{page}]" if page else ""))
+    if "raw_text" in e:                          # 원문 근거 (GET /documents/{file_id}/evidence/{id} 모양)
+        return f"\"{e['raw_text']}\" [출처 파일 {e['file_id']} p.{e['page']} {e['locator']}]"
     if "value" in e:
         v = e["value"]
     elif "status" in e:
@@ -323,8 +346,10 @@ def _fill(text: str, evidence: dict, builtins: dict) -> str:
 
 
 def _review_items(evidence: dict) -> list[dict]:
-    return [{"id": e["id"], "fund": e["fund"], "type": e["type"], "detail": e["detail"], "source": e["source"]}
-            for e in evidence.values() if e.get("status") == "불일치"]
+    """담당자가 확인할 항목: 판정이 보류·불일치인 검증 결과. 승인해도 기록에서 지우지 않는다."""
+    return [{"id": e["id"], "validation_id": e["validation_id"], "file_id": e["file_id"], "outcome": e["outcome"],
+             "reason_code": e.get("reason_code"), "reason": e.get("reason"), "page": _disclosed_page(e)}
+            for e in evidence.values() if needs_review(e)]
 
 
 @logged_node("composer")
@@ -344,14 +369,22 @@ def composer(state: dict, config: RunnableConfig) -> dict:
                     summary=f"초안 {len(raw)}개 절, 검토 대기 {len(queue)}건, 미완 {len(incomplete)}건",
                     data={"sections": sorted(raw), "review_ids": [q["id"] for q in queue],
                           "incomplete": [t["id"] for t in incomplete]})
-    return {"draft": {"raw": raw, "filled": filled, "refs": _section_refs(raw), "fallback": False,
+    return {"draft": {"raw": raw, "filled": filled, "refs": _section_refs(raw, state["evidence"]), "fallback": False,
                       "incomplete": incomplete},
             "review_queue": queue, "counters": _bump(state, llm_calls=n)}
 
 
-def _section_refs(raw: dict) -> dict[str, list[str]]:
-    """절마다 인용한 참조 ID (= DB의 보고서 절 ↔ 사용 근거 연결). 정정 때 바뀐 근거를 쓴 절만 찾는 데 쓴다."""
-    return {sec: sorted({t for t in TAG.findall(text) if t not in BUILTIN_TAGS}) for sec, text in raw.items()}
+def _reference(e: dict) -> dict:
+    """근거 행 → 절 인용 (API 명세 보고서 판본 조회의 references). 검증 인용 또는 원문 근거 직접 인용 중 하나."""
+    if "calculation_status" in e:
+        return {"file_id": e["file_id"], "validation_id": e["validation_id"]}
+    return {"file_id": e["file_id"], "evidence_id": e["evidence_id"], "quoted_text": e["raw_text"]}
+
+
+def _section_refs(raw: dict, evidence: dict) -> dict[str, list[dict]]:
+    """절마다 인용 목록 (= DB의 section_reference). 모르는 이름표는 빼고, 보고서 검사에서 걸린다."""
+    return {sec: [_reference(evidence[t]) for t in sorted(set(TAG.findall(text))) if t in evidence]
+            for sec, text in raw.items()}
 
 
 def _incomplete(state: dict) -> list[dict]:
@@ -372,6 +405,8 @@ def _report_violations(state: dict) -> list[str]:
     raw = state["draft"]["raw"]
     required = [s["id"] for s in state["template"]["sections"] if s["required"]]
     v = [f"필수 절 빠짐 '{s}'" for s in required if not raw.get(s, "").strip()]
+    sections = {s["id"] for s in state["template"]["sections"]}
+    v += [f"양식에 없는 절 '{s}'" for s in raw if s not in sections]   # 절 인용이 없는 절을 가리키지 않게
     known = set(state["evidence"]) | BUILTIN_TAGS
     for sec, text in raw.items():
         if unknown := [t for t in TAG.findall(text) if t not in known]:
@@ -391,7 +426,7 @@ def _fallback_draft(state: dict, incomplete: list[dict]) -> dict:
     for s in state["template"]["sections"]:
         used = [e for e in state["evidence"].values() if s["id"] in sec_of_task.get(e["task"], [])]
         filled[s["id"]] = f"[자동 양식] {s['title']}: " + ("; ".join(_fmt(e) for e in used) or "근거 없음")
-        refs[s["id"]] = sorted(e["id"] for e in used)
+        refs[s["id"]] = [_reference(e) for e in sorted(used, key=lambda e: e["id"])]
     if incomplete:
         filled["incomplete"] = _incomplete_text(incomplete, state.get("stop_reason"))
     return {"raw": {}, "filled": filled, "refs": refs, "fallback": True, "incomplete": incomplete}
@@ -449,7 +484,7 @@ def human_review(state: dict, config: RunnableConfig) -> dict:
 @logged_node("commit")
 def commit(state: dict, config: RunnableConfig) -> dict:
     if state.get("notice"):
-        # 작성 보류(범위 밖·정보 부족) 또는 실행 전 실패: 보고서 없이 사유만 기록
+        # 작성 보류(정보 부족·지원 안 하는 양식·없는 검증 결과) 또는 실행 전 실패: 보고서 없이 사유만 기록
         status = "failed" if state.get("aborted") else "held"
     elif state.get("review") and state["review"]["action"] == "reject":
         status = "rejected"
@@ -461,9 +496,9 @@ def commit(state: dict, config: RunnableConfig) -> dict:
         "run_id": state["run_id"], "status": status, "request": state["request"],
         "notice": state.get("notice"),
         "report": (state.get("draft") or {}).get("filled"), "fallback": (state.get("draft") or {}).get("fallback"),
-        "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용한 참조 ID (DB 보고서 절 ↔ 사용 근거로)
+        "section_refs": (state.get("draft") or {}).get("refs", {}),   # 절 → 인용 (검증 인용·직접 인용, DB section_reference로)
         "incomplete": (state.get("draft") or {}).get("incomplete", []), "stop_reason": state.get("stop_reason"),
-        "review_items": state["review_queue"],   # 승인해도 불일치 기록은 지우지 않는다
+        "review_items": state["review_queue"],   # 승인해도 보류·불일치 기록은 지우지 않는다
         "review": state.get("review"), "plan": state["plan"], "counters": state["counters"],
     }
     path = LOG_DIR / f"{state['run_id']}_report.json"
