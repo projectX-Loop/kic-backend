@@ -20,12 +20,13 @@ class AgentState(TypedDict, total=False): # 실행 하나 전체 단위
     # 실행
     run_id: str # 실행 ID
     status: str # 현재 상태 running | waiting_review | completed | partial | rejected | held(작성 보류) | failed(실행 전 실패)
-    request: dict[str, Any] # 사용자 요청 template_id, request_text, funds, as_of
+    request: dict[str, Any] # 작성 요청 request_id, template_code, validation_id (API 명세 POST /reports)
+    scope: dict[str, Any] | None # 요청 확인에서 검증 결과로 고정한 범위 validation_id, file_id, fund_key, as_of_date
     template: dict[str, Any] # 양식 정의
 
     # 해석·계획
-    spec: dict[str, Any] # 사용자의 말을 에이전트가 쓸 수 있는 형태로 바꾼 결과
-    notice: str | None # 작성 보류 사유 (범위 밖·양식 정보 부족·실행 전 계획 실패) → 보고서 없이 안내만
+    spec: dict[str, Any] # 확인한 요청 (지금은 template_code)
+    notice: str | None # 작성 보류 사유 (정보 부족·지원 안 하는 양식·없는 검증 결과·실행 전 계획 실패) → 보고서 없이 안내만
     stop_reason: str | None # 실행 중 멈춘 사유 (한도·재계획 실패) → 모은 근거로 작성 + 미완 표시
     plan_source: str | None # planner | replanner (계획 검사가 어느 쪽 계획인지 구분)
     aborted: bool # LLM 실패·예산 소진 등으로 실패 경로를 탐
@@ -36,7 +37,8 @@ class AgentState(TypedDict, total=False): # 실행 하나 전체 단위
     current_task: int | None # plan 목록에서 지금 실행 중인 작업 위치
     
     # 실행 결과
-    evidence: dict[str, dict[str, Any]] # 참조 ID → 툴 결과 원본 + 출처
+    evidence: dict[str, dict[str, Any]] # 참조 ID → 툴 결과 원본 + tool(부른 툴), tasks(조회한 작업 ID들), 검증 결과는 unverified(원문을 찾지 못한 입력값 역할)도
+    lookups: list[dict[str, Any]] # 툴 조회 기록 task, by(code = 필수 조회 | llm), tool, args, status(found | empty | error), result_ids
     progress: dict[str, str] | None # 진행 판단 결과 : continue | replan | finish, reason(결정 이유)
 
     # 작성·검사·검토

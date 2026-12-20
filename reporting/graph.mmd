@@ -2,7 +2,7 @@
 flowchart TD
     __start__(("시작"))
     start("<b>대화 시작</b>")
-    understand("<b>양식·요청 이해</b>")
+    understand("<b>양식·요청 확인</b>")
     planner("<b>작업 계획</b>")
     plan_checker("<b>계획 검사</b>")
     executor("<b>실행기</b><br/>툴 루프 (작업당 최대 6회)")
@@ -16,7 +16,7 @@ flowchart TD
     __start__ ==> start
     start ==> understand
     understand -.->|"정상"| planner
-    understand -.->|"작성 보류 · LLM 실패"| commit
+    understand -.->|"작성 보류"| commit
     planner -.->|"정상"| plan_checker
     planner -.->|"LLM 실패 → 실패 기록"| commit
     plan_checker -.->|"첫 계획 위반 · 1회 다시"| planner
@@ -40,7 +40,7 @@ flowchart TD
     classDef code fill:#e6f4ea,stroke:#3c8a4f,stroke-width:1.5px,color:#14213d
     classDef human fill:#fff1dc,stroke:#d0821c,stroke-width:2px,color:#14213d
     classDef term fill:#f1f1f1,stroke:#8a8a8a,color:#333
-    class understand,planner,executor,progress_judge,replanner,composer llm
-    class start,plan_checker,report_checker,commit code
+    class planner,executor,progress_judge,replanner,composer llm
+    class start,understand,plan_checker,report_checker,commit code
     class human_review human
     class __start__,__end__ term
