@@ -1,9 +1,10 @@
 """가짜 양식·데이터·툴·LLM. 실제 LLM·툴·데이터가 붙기 전까지 흐름과 로그를 확인하는 용도.
 
-※ 이 파일의 펀드·지표·검증 값은 모두 **합성(SYNTHETIC)** 이다. 실제 PDF 추출 결과가 아니다.
+※ 이 파일의 펀드·관측값·검증 값은 모두 **합성(SYNTHETIC)** 이다. 실제 PDF 추출 결과가 아니다.
 
-- 툴 5개는 데모 시나리오의 A·B·C 펀드 고정 데이터를 돌려준다. 툴 이름·칸은 tools.py를 따른다.
-  진짜 툴은 tools.py에 채운다.
+- 데이터 모양은 API 명세(docs/api-draft.md)의 `GET /validations/{id}`·`GET /documents/{file_id}/evidence/{id}` 응답을 따른다.
+  금융 수치는 십진 문자열, 모르는 값은 None. 허용오차·반올림 정책 전까지 `outcome`은 `held`다.
+- 툴 2개는 아래 합성 데이터를 돌려준다. 툴 이름·칸은 tools.py를 따른다. 진짜 툴은 tools.py에 채운다.
 - 가짜 LLM은 시나리오별로 정해 둔 응답을 돌려준다. 진짜 LLM을 붙여도 갈림길 테스트용으로 남긴다.
 """
 from __future__ import annotations
@@ -13,57 +14,92 @@ from typing import Any
 from .config import MAX_TASKS
 from .tools import TOOL_SCHEMAS
 
-# ------------------------------------------------------------------ 양식 (MVP 1종)
+# ------------------------------------------------------------------ 양식 (첫 범위 1종)
 TEMPLATES: dict[str, dict[str, Any]] = {
-    "quarterly_performance": {
-        "template_id": "quarterly_performance",
-        "name": "분기 운용성과 보고서",
+    "tvpi": {
+        "template_code": "tvpi",
+        "name": "TVPI 운용성과 보고",
         "sections": [
-            {"id": "performance", "title": "펀드별 성과", "required": True},
-            {"id": "comparison", "title": "기준 비교", "required": True},
+            {"id": "performance", "title": "TVPI 성과", "required": True},
             {"id": "issues", "title": "검토 필요 항목", "required": True},
         ],
     }
 }
 
-# ------------------------------------------------------------------ 합성 데이터 (SYNTHETIC, A·B·C 펀드, 2025Q2 — 실제 PDF 아님)
+# ------------------------------------------------------------------ 합성 데이터 (SYNTHETIC — 실제 PDF 아님)
 SYNTHETIC = True
-_SRC = lambda doc, page: {"doc": doc, "version": 1, "page": page}  # noqa: E731
-METRICS = {
-    "m_A_net_irr": {"fund": "A", "period": "2025Q2", "name": "net_irr", "value": "14.2%", "basis": "net", "level": "fund", "currency": "USD", "source": _SRC("A_10Q_2025Q2", 41)},
-    "m_B_net_irr": {"fund": "B", "period": "2025Q2", "name": "net_irr", "value": "11.8%", "basis": "net", "level": "fund", "currency": "EUR", "source": _SRC("B_10Q_2025Q2", 37)},
-    "m_C_tvpi":    {"fund": "C", "period": "2025Q2", "name": "tvpi", "value": "1.62x", "basis": "net", "level": "LP", "currency": "USD", "source": _SRC("OPERF_2025Q2", 12)},
-    # 직전 분기 값: 기준일로 걸러져서 2025Q2 보고서에는 들어오면 안 된다
-    "m_A_net_irr_q1": {"fund": "A", "period": "2025Q1", "name": "net_irr", "value": "13.9%", "basis": "net", "level": "fund", "currency": "USD", "source": _SRC("A_10Q_2025Q1", 39)},
+_FUND, _AS_OF, _BASIS = "Synthetic Fund", "2026-03-31", "net_of_fees"
+_TABLE = "Performance Summary"
+
+
+def _money(role: str, raw: str, value: str, ev: str, row: str, unit_ev: str) -> dict:
+    return {"role": role, "observation_id": str(1000 + int(ev)), "raw_value": raw, "value": value,
+            "unit": "money", "currency": "USD", "scale": "1000000",
+            "evidence": [{"role": "VALUE", "evidence_id": ev, "page": 1, "locator": f"{_FUND} / {row}"},
+                         {"role": "UNIT", "evidence_id": unit_ev, "page": 1, "locator": "table / unit"}]}
+
+
+def _multiple(raw: str, value: str, ev: str) -> dict:
+    return {"role": "disclosed", "observation_id": str(1000 + int(ev)), "raw_value": raw, "value": value,
+            "unit": "multiple", "currency": None, "scale": "1",
+            "evidence": [{"role": "VALUE", "evidence_id": ev, "page": 1, "locator": f"{_FUND} / TVPI"}]}
+
+
+def _validation(vid: str, file_id: str, outcome: str, reason_code: str | None, reason: str | None,
+                disclosed: str, computed: str, difference: str, inputs: list[dict]) -> dict:
+    return {"validation_id": vid, "file_id": file_id, "fund_key": _FUND, "expected_as_of_date": _AS_OF,
+            "as_of_date": _AS_OF, "basis": _BASIS, "rule_code": "TVPI", "rule_version": "1",
+            "calculation_status": "computed", "outcome": outcome, "reason_code": reason_code, "reason": reason,
+            "disclosed_value": disclosed, "computed_value": computed, "difference": difference, "inputs": inputs}
+
+
+_POLICY = ("COMPARISON_POLICY_PENDING", "허용오차·반올림 정책 미정으로 판정 보류")
+
+# 검증 결과 (검증 ID → GET /validations/{id} 응답)
+VALIDATIONS: dict[str, dict[str, Any]] = {
+    # 최초 PDF(파일 1): 납입 100 · 분배 60 · 잔존 70 → 1.30배
+    "10": _validation("10", "1", "held", *_POLICY, "1.30", "1.30", "0.00", [
+        _money("contributed", "$100.0", "100000000", "101", "Total Capital Contributed", "103"),
+        _money("distributed", "$60.0", "60000000", "102", "Total Distributions", "103"),
+        _money("residual", "$70.0", "70000000", "104", "Net Asset Value", "103"),
+        _multiple("1.30x", "1.30", "105"),
+    ]),
+    # 정정 PDF(파일 2): 잔존 70 → 75 → 1.35배. 모든 근거가 정정 판본(파일 2)을 가리킨다
+    "11": _validation("11", "2", "held", *_POLICY, "1.35", "1.35", "0.00", [
+        _money("contributed", "$100.0", "100000000", "201", "Total Capital Contributed", "203"),
+        _money("distributed", "$60.0", "60000000", "202", "Total Distributions", "203"),
+        _money("residual", "$75.0", "75000000", "204", "Net Asset Value", "203"),
+        _multiple("1.35x", "1.35", "205"),
+    ]),
+    # 판정 정책이 생긴 뒤를 가정한 일치 예 (파일 3): 검토 대기 항목이 없는 흐름 확인용
+    "12": _validation("12", "3", "match", None, None, "1.20", "1.20", "0.00", [
+        _money("contributed", "$100.0", "100000000", "301", "Total Capital Contributed", "303"),
+        _money("distributed", "$50.0", "50000000", "302", "Total Distributions", "303"),
+        _money("residual", "$70.0", "70000000", "304", "Net Asset Value", "303"),
+        _multiple("1.20x", "1.20", "305"),
+    ]),
 }
-VERIFICATIONS = {
-    "v_C_tvpi": {"fund": "C", "period": "2025Q2", "type": "TVPI 재계산", "status": "불일치", "detail": "재계산 1.58x vs 보고 1.62x", "source": _SRC("OPERF_2025Q2", 12)},
-}
+
+# 원문 근거 ((파일 ID, 근거 ID) → GET /documents/{file_id}/evidence/{id} 응답의 나머지 칸)
+EVIDENCE: dict[tuple[str, str], dict[str, Any]] = {}
+for _v in VALIDATIONS.values():
+    for _inp in _v["inputs"]:
+        for _ev in _inp["evidence"]:
+            _raw = "USD in millions" if _ev["role"] == "UNIT" else _inp["raw_value"]
+            EVIDENCE[(_v["file_id"], _ev["evidence_id"])] = {
+                "page": _ev["page"], "locator": _ev["locator"], "kind": "cell", "raw_text": _raw}
 
 
-# ------------------------------------------------------------------ 툴 5개 (조회 전용)
-# 모든 툴은 기준일(as_of)을 받는다. 실행기가 LLM 인자와 상관없이 요청 기준일을 넣는다 (분기 섞임 방지).
-def get_metrics(funds: list[str], as_of: str, **_: Any) -> list[dict]:
-    return [{"id": k, **v} for k, v in METRICS.items() if v["fund"] in funds and v["period"] == as_of]
+# ------------------------------------------------------------------ 툴 2개 (조회 전용)
+# 검증 ID·파일 ID는 실행기가 범위(state["scope"])에서 넣는다 (tools.TOOL_SCHEMAS의 scope_args).
+def get_validation(validation_id: str) -> list[dict]:
+    v = VALIDATIONS.get(validation_id)
+    return [] if v is None else [{"id": f"vr_{validation_id}", **v}]
 
 
-def get_verification(funds: list[str], as_of: str, **_: Any) -> list[dict]:
-    return [{"id": k, **v} for k, v in VERIFICATIONS.items() if v["fund"] in funds and v["period"] == as_of]
-
-
-def judge_comparability(metric_ids: list[str], as_of: str, **_: Any) -> list[dict]:
-    # 실제로는 정의 칸으로 코드가 먼저 판정, 각주만 LLM. 지금은 고정 결과.
-    return [{"id": "j_A_B_irr", "pair": metric_ids, "decision": "조건부",
-             "reason": "순수익·펀드 기준은 같고 통화만 다름(USD/EUR) → 재계산 시 비교"}]
-
-
-def search_rules(query: str, **_: Any) -> list[dict]:   # 규정은 기간과 무관
-    return [{"id": "r_ilpa_irr", "doc": "ILPA Performance Template", "section": "IRR 정의", "text": "(원문 생략)"}]
-
-
-def get_lineage(item_id: str, as_of: str, **_: Any) -> list[dict]:
-    src = (METRICS.get(item_id) or VERIFICATIONS.get(item_id) or {}).get("source", {})
-    return [{"id": f"l_{item_id}", "of": item_id, "source": src}]
+def get_evidence(file_id: str, evidence_id: str) -> list[dict]:
+    e = EVIDENCE.get((file_id, evidence_id))      # 다른 파일의 근거는 없음 (판본 섞임 방지)
+    return [] if e is None else [{"id": f"ev_{evidence_id}", "file_id": file_id, "evidence_id": evidence_id, **e}]
 
 
 # 툴 이름 → 함수: 이름은 tools.TOOL_SCHEMAS 한곳에서. 가짜 함수가 빠지면 여기서 바로 에러
@@ -75,54 +111,53 @@ class BadJSON(Exception):
     """LLM이 형식이 틀린 응답을 낸 상황을 흉내낸다."""
 
 
+def _value_evidence(vid: str, role: str) -> str:
+    """검증 결과에서 해당 역할 입력값의 VALUE 근거 ID (가짜 LLM이 근거 조회에 쓸 인자)."""
+    inp = next(i for i in VALIDATIONS[vid]["inputs"] if i["role"] == role)
+    return next(e["evidence_id"] for e in inp["evidence"] if e["role"] == "VALUE")
+
+
+def _tasks(fund: str, as_of: str) -> list[dict]:
+    return [
+        {"id": 1, "goal": "TVPI 성과 문단", "sections": ["performance"], "period": as_of,
+         "targets": [fund], "depends_on": [], "done_criteria": ["verification", "evidence"]},
+        {"id": 2, "goal": "검토 필요 항목", "sections": ["issues"], "period": as_of,
+         "targets": [fund], "depends_on": [], "done_criteria": ["verification"]},
+    ]
+
+
 def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
     """노드 목적(purpose)과 시나리오에 따라 정해 둔 응답을 돌려준다."""
-    funds = state.get("request", {}).get("funds", [])
-
-    if purpose == "understand":
-        if scenario == "json_retry" and attempt == 1:
-            raise BadJSON("응답이 JSON이 아님")
-        if scenario == "out_of_scope":
-            return {"template_id": None, "funds": funds, "out_of_scope": True,
-                    "missing_info": [], "reason": "투자 추천 요청은 범위 밖"}
-        return {"template_id": "quarterly_performance", "funds": funds,
-                "out_of_scope": False, "missing_info": []}
-
-    as_of = state.get("request", {}).get("as_of")
+    scope = state.get("scope") or {}
+    fund, as_of, vid = scope.get("fund_key"), scope.get("as_of_date"), scope.get("validation_id")
 
     if purpose == "plan":
         if scenario == "llm_fail":
             raise BadJSON("응답이 JSON이 아님 (계속 실패)")
         first = state.get("plan_retry", 0) == 0
+        if scenario == "json_retry" and first and attempt == 1:
+            raise BadJSON("응답이 JSON이 아님")
         too_many = (scenario == "plan_retry" and first) or scenario == "plan_fail"
-        tasks = [
-            {"id": 1, "goal": "A·B IRR 비교표", "sections": ["performance", "comparison"], "period": as_of,
-             "targets": [f for f in funds if f in ("A", "B")], "depends_on": [], "done_criteria": ["metric", "judgment"]},
-            {"id": 2, "goal": "이상 징후 요약", "sections": ["issues"], "period": as_of,
-             "targets": funds, "depends_on": [], "done_criteria": ["verification"]},
-        ]
-        if scenario == "wrong_period" and first:   # 직전 분기로 잘못 계획 → 계획 검사에서 걸림
-            tasks[1]["period"] = "2025Q1"
+        tasks = _tasks(fund, as_of)
+        if scenario == "wrong_period" and first:   # 다른 기준일로 잘못 계획 → 계획 검사에서 걸림
+            tasks[1]["period"] = "2025-12-31"
         if scenario == "cycle" and first:          # 서로 의존(순환) → 계획 검사에서 걸림
             tasks[0]["depends_on"], tasks[1]["depends_on"] = [2], [1]
         if too_many:  # 작업 수 한도(MAX_TASKS) 위반을 일부러 만든다
-            tasks += [{"id": i, "goal": f"추가 작업 {i}", "sections": [], "targets": ["A"], "period": as_of,
+            tasks += [{"id": i, "goal": f"추가 작업 {i}", "sections": [], "targets": [fund], "period": as_of,
                        "depends_on": [], "done_criteria": []} for i in range(3, MAX_TASKS + 2)]
         return {"tasks": tasks}
 
     if purpose == "tool_choice":  # 실행기 툴 루프: 정해 둔 순서에서 이번 차례 툴 하나, 다 불렀으면 done
         task = state["plan"][state["current_task"]]
         if "performance" in task["sections"]:
-            calls = [("지표 조회", {"funds": task["targets"]}),
-                     ("비교 판정", {"metric_ids": ["m_A_net_irr", "m_B_net_irr"]}),
-                     ("규정 검색", {"query": "IRR 정의"})]
-            if scenario == "tool_error":           # 인자를 틀리게 줘서 툴이 에러를 내게 만든다
-                calls.insert(1, ("검증 결과 조회", {"fundz": task["targets"]}))
+            calls = [("검증 결과 조회", {}),
+                     ("근거 조회", {"evidence_id": _value_evidence(vid, "disclosed")}),
+                     ("근거 조회", {"evidence_id": _value_evidence(vid, "contributed")})]
+            if scenario == "tool_error":           # 인자 이름을 틀리게 줘서 툴이 에러를 내게 만든다
+                calls.insert(1, ("근거 조회", {"evidenc_id": "x"}))
         else:
-            calls = [("검증 결과 조회", {"funds": task["targets"]}),
-                     ("지표 조회", {"funds": task["targets"]})]
-            if "C" in task["targets"]:
-                calls.append(("계보 조회", {"item_id": "v_C_tvpi"}))
+            calls = [("검증 결과 조회", {})]
         if scenario == "tool_limit":
             calls = calls * 3  # 툴 호출 한도(6)를 넘기게 만든다
         step = len(state.get("tool_log", []))       # 이 작업에서 이미 부른 수
@@ -134,31 +169,30 @@ def fake_llm(purpose: str, scenario: str, state: dict, attempt: int) -> dict:
     if purpose == "progress":
         pending = [t for t in state["plan"] if t["status"] == "pending"]
         if scenario in ("replan", "replan_fail") and state.get("replan_count", 0) == 0:
-            return {"decision": "replan", "reason": "A·B 통화가 달라 재계산 근거 필요 → 남은 작업 재조정"}
+            return {"decision": "replan", "reason": "공시 TVPI 원문 근거가 더 필요 → 남은 작업 재조정"}
         return ({"decision": "continue", "reason": "다음 작업 진행"} if pending
                 else {"decision": "finish", "reason": "모든 작업 완료"})
 
     if purpose == "replan":  # 남은 작업만 새로 낸다 (끝난 작업은 코드가 보존)
-        new = [{"id": 1, "goal": "A·B IRR 비교표(통화 재계산 포함)", "sections": ["performance", "comparison"], "period": as_of,
-                "targets": [f for f in funds if f in ("A", "B")], "depends_on": [], "done_criteria": ["metric", "judgment"]},
-               {"id": 2, "goal": "이상 징후 요약", "sections": ["issues"], "targets": funds, "period": as_of,
-                "depends_on": [], "done_criteria": ["verification"]}]
+        new = _tasks(fund, as_of)
+        new[0]["goal"] = "TVPI 성과 문단(원문 근거 보강)"
         if scenario == "replan_fail":  # 재계획이 작업 수 한도를 넘기게 만든다
-            new += [{"id": i, "goal": f"추가 작업 {i}", "sections": [], "targets": ["A"], "period": as_of,
+            new += [{"id": i, "goal": f"추가 작업 {i}", "sections": [], "targets": [fund], "period": as_of,
                      "depends_on": [], "done_criteria": []} for i in range(3, MAX_TASKS + 2)]
         return {"tasks": new}
 
     if purpose == "compose":
         # LLM은 값 대신 이름표 {참조ID}만 쓴다. 값·출처는 코드가 채운다.
         raw_number = scenario == "rewrite" and state.get("rewrite_count", 0) == 0
+        vr = f"vr_{vid}"
+        perf = (f"{fund} TVPI는 1.30배입니다." if raw_number
+                else f"{fund}의 TVPI 검증 결과는 {{{vr}}}입니다.")
+        ev = f"ev_{_value_evidence(vid, 'disclosed')}"
+        if not raw_number and ev in state.get("evidence", {}):   # 원문 표기를 옮기면 직접 인용
+            perf += f" 공시 원문 표기: {{{ev}}}"
         issues = "검토 필요 항목은 {n_review}건입니다."
-        if "v_C_tvpi" in state.get("evidence", {}):
-            issues += " C 펀드 TVPI 검증 결과: {v_C_tvpi}"
-        return {"sections": {
-            "performance": "A 펀드 Net IRR은 {m_A_net_irr}, B 펀드 Net IRR은 "
-                           + ("11.8%" if raw_number else "{m_B_net_irr}") + "입니다.",
-            "comparison": "A·B IRR 비교 판정: {j_A_B_irr}",
-            "issues": issues,
-        }}
+        if vr in state.get("evidence", {}):
+            issues += f" TVPI 검증: {{{vr}}}"
+        return {"sections": {"performance": perf, "issues": issues}}
 
     raise ValueError(f"unknown purpose: {purpose}")

@@ -14,11 +14,10 @@ from __future__ import annotations
 from typing import Any
 
 from .config import MAX_TASKS, MAX_TOOL_CALLS_PER_TASK
-from .fakes import TEMPLATES
-from .tools import TOOL_GUIDE   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
+from .tools import TOOL_GUIDE, needs_review   # 툴 설명은 tools.py 한곳에. 작업 계획은 이걸 보고 툴로 할 수 있는 작업만 짜고, 실행기는 툴을 고른다
 
 # 보고서 작성에 보내는 근거 칸: 무엇에 대한 근거인지만, 값·상세(숫자 포함)는 뺀다
-_REF_FIELDS = ("id", "tool", "task", "fund", "name", "type", "pair", "of", "doc", "section")
+_REF_FIELDS = ("id", "tool", "task", "fund_key", "rule_code", "outcome", "reason_code", "kind", "locator")
 
 
 def _task_brief(t: dict) -> dict:
@@ -56,23 +55,14 @@ def _incomplete_sections(state: dict) -> list[str]:
     return sorted({s for t in bad for s in t["sections"]})
 
 
-# ------------------------------------------------------------------ 노드별 입력
-def build_understand_context(state: dict) -> dict[str, Any]:
-    """양식·요청 이해: 요청 문장과 고를 수 있는 양식 목록. 근거·계획은 아직 없다."""
-    req = state["request"]
-    return {"request_text": req.get("request_text", ""),
-            "request": {k: req.get(k) for k in ("template_id", "funds", "as_of")},
-            "templates": [{"id": t["template_id"], "name": t["name"]} for t in TEMPLATES.values()]}
-
-
+# ------------------------------------------------------------------ 노드별 입력 (요청 확인은 코드라 LLM 입력 없음)
 def build_planner_context(state: dict) -> dict[str, Any]:
-    """작업 계획: 요청 해석 결과, 양식 절, 쓸 수 있는 툴, 한도. 다시 계획이면 지난 계획의 위반 사유도 (고칠 수 있게).
+    """작업 계획: 확인한 요청·고정한 범위, 양식 절, 쓸 수 있는 툴, 한도. 다시 계획이면 지난 계획의 위반 사유도 (고칠 수 있게).
 
     툴 목록을 주는 이유: 툴로 할 수 없는 작업(외부 검색 등)을 계획하지 않게.
     """
-    req = state["request"]
     return {"spec": state.get("spec"),
-            "funds": req["funds"], "as_of": req["as_of"],
+            "scope": state["scope"],
             "sections": [{k: s[k] for k in ("id", "title", "required")} for s in state["template"]["sections"]],
             "tools": TOOL_GUIDE,
             "max_tasks": MAX_TASKS,
@@ -121,7 +111,7 @@ def build_replanner_context(state: dict) -> dict[str, Any]:
             "old_remaining": [_task_brief(t) for t in state["plan"] if t["status"] == "pending"],
             "reason": (state.get("progress") or {}).get("reason", ""),
             "uncovered_sections": [s["id"] for s in state["template"]["sections"] if s["id"] not in covered],
-            "funds": state["request"]["funds"], "as_of": state["request"]["as_of"],
+            "scope": state["scope"],
             "max_tasks": MAX_TASKS,
             # 새 작업의 첫 ID. 없으면 LLM이 1부터 매겨 끝난 작업 ID와 겹치고, 의존 번호가 엉뚱하게 바뀔 수 있다
             "next_id": max((t["id"] for t in state["plan"]), default=0) + 1}
@@ -135,13 +125,12 @@ def build_composer_context(state: dict) -> dict[str, Any]:
     refs = [{k: e[k] for k in _REF_FIELDS if k in e} for e in state.get("evidence", {}).values()]
     return {"sections": [{k: s[k] for k in ("id", "title", "required")} for s in state["template"]["sections"]],
             "evidence_refs": refs,
-            "n_review": sum(1 for e in state.get("evidence", {}).values() if e.get("status") == "불일치"),
+            "n_review": sum(1 for e in state.get("evidence", {}).values() if needs_review(e)),
             "incomplete_sections": _incomplete_sections(state),
             "previous_violations": (state.get("check") or {}).get("violations", [])}
 
 
 BUILDERS = {
-    "understand": build_understand_context,
     "plan": build_planner_context,
     "tool_choice": build_executor_context,
     "progress": build_progress_context,

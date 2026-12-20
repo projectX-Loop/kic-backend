@@ -17,7 +17,7 @@ MAX_TOTAL_LLM_CALLS = 30     # 실행 1건 전체 LLM 호출 예산. 보고서 �
 # LangGraph는 노드 이름과 State 키가 겹치면 안 돼서 ID는 plan → planner 식으로 둔다.
 NODE_NAMES = {
     "start": "대화 시작",
-    "understand": "양식·요청 이해",
+    "understand": "양식·요청 확인",
     "planner": "작업 계획",
     "plan_checker": "계획 검사",
     "executor": "실행기",
