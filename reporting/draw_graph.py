@@ -16,7 +16,7 @@ from .graph import build_graph
 # 갈림길 라벨 (graph.py의 after_* 함수 조건과 같은 내용)
 EDGE_LABELS = {
     ("understand", "planner"): "정상",
-    ("understand", "commit"): "작성 보류 · LLM 실패",
+    ("understand", "commit"): "작성 보류",
     ("planner", "plan_checker"): "정상",
     ("planner", "commit"): "LLM 실패 → 실패 기록",
     ("executor", "progress_judge"): "정상",
@@ -38,8 +38,8 @@ EDGE_LABELS = {
 
 # 누가 하는 노드인지 (LLM / 코드 / 사람)
 ROLE = {
-    "llm": ["understand", "planner", "executor", "progress_judge", "replanner", "composer"],
-    "code": ["start", "plan_checker", "report_checker", "commit"],
+    "llm": ["planner", "executor", "progress_judge", "replanner", "composer"],
+    "code": ["start", "understand", "plan_checker", "report_checker", "commit"],
     "human": ["human_review"],
 }
 EXTRA = {"executor": "툴 루프 (작업당 최대 6회)", "human_review": "interrupt ⏸", "composer": "이름표 → 코드가 값 채움"}

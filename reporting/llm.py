@@ -1,9 +1,9 @@
 """LLM 호출 한 곳. 모든 노드가 이 함수로 LLM을 부른다.
 
 형식이 틀리면 MAX_JSON_ATTEMPTS번까지 다시 부르고, 시도마다 llm_call 로그를 남긴다.
-지금은 fakes.fake_llm을 부른다. 실제 모델로 바꿀 때는 _raw_call 안쪽만 바꾼다.
+어느 LLM을 부를지는 실행 설정 `llm`으로 고른다: "fake"(기본, 시나리오 흉내) 또는 "openai"(실제 모델, openai_llm.py).
 LLM에 보낼 데이터는 context.py가 노드별로 고르고, 지시문은 prompts.py에 있다. 둘을 합친 메시지를 _raw_call이 보낸다.
-(지금은 가짜 LLM이라 메시지는 만들기만 하고 크기를 로그에 남긴다.)
+(가짜 LLM은 메시지를 쓰지 않고 크기만 로그에 남긴다.)
 """
 from __future__ import annotations
 
@@ -13,7 +13,9 @@ from typing import Any
 
 from .config import MAX_JSON_ATTEMPTS, MAX_TOTAL_LLM_CALLS
 from .context import BUILDERS, build_context
-from .fakes import BadJSON, fake_llm
+from .errors import BadJSON, LLMCallError
+from .fakes import fake_llm
+from .openai_llm import openai_llm
 from .prompts import PROMPTS, build_messages
 from .runlog import get_logger
 
@@ -31,12 +33,12 @@ class LLMBudgetExceeded(LLMFailed):
     """실행 1건의 전체 LLM 호출 예산을 다 씀 (한도 종료)."""
 
 
-def _raw_call(purpose: str, scenario: str, state: dict, messages: list[dict], attempt: int) -> dict:
-    # TODO(모델 확정 후): messages를 모델에 보내고 JSON 파싱. state는 그때 안 쓴다.
-    #   resp = client.chat.completions.create(model=..., messages=messages, response_format={"type": "json_object"})
-    #   return json.loads(resp.choices[0].message.content)
-    # 지금 가짜 LLM은 시나리오 흉내에 State가 필요해서 state를 받는다.
-    return fake_llm(purpose, scenario, state, attempt)
+def _raw_call(llm: str, purpose: str, scenario: str, state: dict, messages: list[dict], attempt: int) -> dict:
+    if llm == "openai":
+        return openai_llm(purpose, state, messages)     # state는 출력 형식(양식의 절 ID)에만 쓰고 보내지 않는다
+    if llm == "fake":
+        return fake_llm(purpose, scenario, state, attempt)   # 시나리오 흉내에 State가 필요하다
+    raise ValueError(f"모르는 LLM 설정: {llm}")
 
 
 def _size(x: Any) -> int:
@@ -47,11 +49,12 @@ def call_json(node: str, purpose: str, state: dict, config: dict,
               required: tuple[str, ...] = (), budgeted: bool = True) -> tuple[dict[str, Any], int]:
     """(응답, 시도 횟수)를 돌려준다. required 키가 없으면 형식 오류로 본다.
 
-    실패하면 LLMFailed(형식 오류 소진) 또는 LLMBudgetExceeded(전체 예산 소진)를 던진다.
+    실패하면 LLMFailed(형식 오류 소진, 또는 실제 LLM 호출 실패) 또는 LLMBudgetExceeded(전체 예산 소진)를 던진다.
     노드가 이걸 잡아 실패 경로로 보낸다 (실행 전 → 실패 기록, 실행 중 → 모은 근거로 작성·미완).
     """
     log = get_logger(state["run_id"])
     scenario = config["configurable"].get("scenario", "normal")
+    llm = config["configurable"].get("llm", "fake")
     budget = config["configurable"].get("max_llm_calls", MAX_TOTAL_LLM_CALLS)
     used = state.get("counters", {}).get("llm_calls", 0)
     context = build_context(purpose, state) # 노드별로 필요한 것만 (context.py)
@@ -64,7 +67,7 @@ def call_json(node: str, purpose: str, state: dict, config: dict,
             raise LLMBudgetExceeded(f"전체 LLM 호출 예산 {budget}회 소진", attempt - 1)
         t0 = time.perf_counter()
         try:
-            data = _raw_call(purpose, scenario, state, messages, attempt)
+            data = _raw_call(llm, purpose, scenario, state, messages, attempt)
             missing = [k for k in required if k not in data]
             if missing:
                 raise BadJSON(f"필수 키 없음 {missing}")
@@ -73,6 +76,10 @@ def call_json(node: str, purpose: str, state: dict, config: dict,
             log.log(node, "llm_call", "retry", f"{purpose} 시도 {attempt} 형식 오류: {e}",
                     {"purpose": purpose, "attempt": attempt}, ms)
             continue
+        except LLMCallError as e:       # 인증·연결 등 호출 자체의 실패는 다시 부르지 않고 바로 실패 경로로
+            ms = int((time.perf_counter() - t0) * 1000)
+            log.log(node, "llm_call", "fail", f"{purpose} 호출 실패: {e}", {"purpose": purpose, "attempt": attempt}, ms)
+            raise LLMFailed(f"LLM 호출 실패: {e}", attempt) from None
         ms = int((time.perf_counter() - t0) * 1000)
         log.log(node, "llm_call", "ok", f"{purpose} 시도 {attempt} 성공",
                 {"purpose": purpose, "attempt": attempt, "keys": sorted(data), **sent}, ms)
